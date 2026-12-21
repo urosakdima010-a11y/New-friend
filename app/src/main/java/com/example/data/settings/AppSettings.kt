@@ -6,6 +6,7 @@ import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.floatPreferencesKey
+import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import com.example.agent.AutonomyLevel
@@ -67,7 +68,12 @@ data class AppSettings(
     val useMemoryInPrompts: Boolean = true,
     val suggestMemoryFacts: Boolean = true,
     val confirmSensitiveActions: Boolean = true,
-    val defaultAutonomyLevel: AutonomyLevel = AutonomyLevel.AUTONOMOUS
+    val defaultAutonomyLevel: AutonomyLevel = AutonomyLevel.AUTONOMOUS,
+    val economyMode: Boolean = false,
+    val dailyBudgetUsd: Float = 0.50f,
+    val maxTaskRetries: Int = 2,
+    val maxOrchestrationSteps: Int = 12,
+    val enableSelfVerification: Boolean = true
 )
 
 class SettingsRepository(private val context: Context) {
@@ -94,6 +100,11 @@ class SettingsRepository(private val context: Context) {
         val SUGGEST_MEMORY = booleanPreferencesKey("suggest_memory")
         val CONFIRM_ACTIONS = booleanPreferencesKey("confirm_actions")
         val AUTONOMY_LEVEL = stringPreferencesKey("autonomy_level")
+        val ECONOMY_MODE = booleanPreferencesKey("economy_mode")
+        val DAILY_BUDGET_USD = floatPreferencesKey("daily_budget_usd")
+        val MAX_TASK_RETRIES = intPreferencesKey("max_task_retries")
+        val MAX_ORCH_STEPS = intPreferencesKey("max_orch_steps")
+        val SELF_VERIFICATION = booleanPreferencesKey("self_verification")
     }
 
     val settingsFlow: Flow<AppSettings> = context.myAiDataStore.data.map { prefs ->
@@ -126,7 +137,12 @@ class SettingsRepository(private val context: Context) {
             suggestMemoryFacts = prefs[Keys.SUGGEST_MEMORY] ?: true,
             confirmSensitiveActions = prefs[Keys.CONFIRM_ACTIONS] ?: true,
             defaultAutonomyLevel = AutonomyLevel.entries.firstOrNull { it.key == prefs[Keys.AUTONOMY_LEVEL] }
-                ?: AutonomyLevel.AUTONOMOUS
+                ?: AutonomyLevel.AUTONOMOUS,
+            economyMode = prefs[Keys.ECONOMY_MODE] ?: false,
+            dailyBudgetUsd = (prefs[Keys.DAILY_BUDGET_USD] ?: 0.50f).coerceIn(0.05f, 10.0f),
+            maxTaskRetries = (prefs[Keys.MAX_TASK_RETRIES] ?: 2).coerceIn(0, 5),
+            maxOrchestrationSteps = (prefs[Keys.MAX_ORCH_STEPS] ?: 12).coerceIn(4, 24),
+            enableSelfVerification = prefs[Keys.SELF_VERIFICATION] ?: true
         )
     }
 
@@ -249,5 +265,21 @@ class SettingsRepository(private val context: Context) {
 
     suspend fun updateAutonomyLevel(level: AutonomyLevel) {
         context.myAiDataStore.edit { it[Keys.AUTONOMY_LEVEL] = level.key }
+    }
+
+    suspend fun updateResourceControls(
+        economyMode: Boolean? = null,
+        dailyBudgetUsd: Float? = null,
+        maxTaskRetries: Int? = null,
+        maxOrchestrationSteps: Int? = null,
+        enableSelfVerification: Boolean? = null
+    ) {
+        context.myAiDataStore.edit { prefs ->
+            economyMode?.let { prefs[Keys.ECONOMY_MODE] = it }
+            dailyBudgetUsd?.let { prefs[Keys.DAILY_BUDGET_USD] = it.coerceIn(0.05f, 10.0f) }
+            maxTaskRetries?.let { prefs[Keys.MAX_TASK_RETRIES] = it.coerceIn(0, 5) }
+            maxOrchestrationSteps?.let { prefs[Keys.MAX_ORCH_STEPS] = it.coerceIn(4, 24) }
+            enableSelfVerification?.let { prefs[Keys.SELF_VERIFICATION] = it }
+        }
     }
 }

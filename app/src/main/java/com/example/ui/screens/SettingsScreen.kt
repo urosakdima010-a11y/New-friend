@@ -92,6 +92,7 @@ fun SettingsScreen(
     val settings by viewModel.settings.collectAsStateWithLifecycle()
     val customTestStatus by viewModel.customTestStatus.collectAsStateWithLifecycle()
     val isTestingCustom by viewModel.isTestingCustomProvider.collectAsStateWithLifecycle()
+    val resourceSnapshot by viewModel.resourceSnapshot.collectAsStateWithLifecycle()
 
     // Local draft state for custom provider & search backend editors
     var customEndpoint by remember(settings.customEndpointUrl) { mutableStateOf(settings.customEndpointUrl) }
@@ -404,6 +405,55 @@ fun SettingsScreen(
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
+                        }
+                    }
+                }
+            }
+
+            // 3b. Central Brain Resources & Self-Control
+            item {
+                SettingsSectionCard(icon = Icons.Filled.AutoAwesome, title = "Ресурсы и самоконтроль") {
+                    SettingsSwitchRow(
+                        title = "Экономный режим API",
+                        subtitle = "Предпочитает flash-lite и локальные инструменты вместо дорогой модели",
+                        checked = settings.economyMode,
+                        onCheckedChange = viewModel::setEconomyMode
+                    )
+                    SettingsSwitchRow(
+                        title = "Самопроверка результата",
+                        subtitle = "Проверяет полноту, противоречия и повторяет неудачные этапы перед ответом",
+                        checked = settings.enableSelfVerification,
+                        onCheckedChange = viewModel::setSelfVerificationEnabled
+                    )
+                    HorizontalDivider()
+                    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        Text(
+                            "Дневной лимит расходов: $${String.format(Locale.US, "%.2f", settings.dailyBudgetUsd)}",
+                            style = MaterialTheme.typography.titleSmall
+                        )
+                        Slider(
+                            value = settings.dailyBudgetUsd,
+                            onValueChange = { viewModel.setDailyBudgetUsd((it * 20).toInt() / 20f) },
+                            valueRange = 0.05f..5.0f,
+                            modifier = Modifier.testTag("settings_budget_slider")
+                        )
+                        Text(
+                            "Сегодня: ~$${String.format(Locale.US, "%.4f", resourceSnapshot.todayCostUsd)} · токены ~${resourceSnapshot.totalTokensToday} · вызовов: ${resourceSnapshot.callsToday} · резерв: ${resourceSnapshot.fallbackCallsToday}",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    HorizontalDivider()
+                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Text("Максимум повторных попыток", style = MaterialTheme.typography.titleSmall)
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            listOf(1, 2, 3, 4).forEach { count ->
+                                FilterChip(
+                                    selected = settings.maxTaskRetries == count,
+                                    onClick = { viewModel.setMaxTaskRetries(count) },
+                                    label = { Text("$count") }
+                                )
+                            }
                         }
                     }
                 }

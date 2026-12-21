@@ -29,12 +29,21 @@ class AgentTaskWorker(
             // Periodic auto-resume sweep for queued/interrupted runnable tasks
             val runnable = app.database.agentTaskDao().getRunnableTasks()
             runnable.forEach { task ->
-                app.taskExecutor.runTask(task.id)
+                if (app.aiOrchestrator.isOrchestratedTask(task)) {
+                    app.aiOrchestrator.orchestrate(task.id)
+                } else {
+                    app.taskExecutor.runTask(task.id)
+                }
             }
             return Result.success()
         }
 
-        val outcome = app.taskExecutor.runTask(taskId)
+        val task = app.database.agentTaskDao().getById(taskId)
+        val outcome = if (task != null && app.aiOrchestrator.isOrchestratedTask(task)) {
+            app.aiOrchestrator.orchestrate(taskId)
+        } else {
+            app.taskExecutor.runTask(taskId)
+        }
         return when (outcome) {
             AgentTaskStatus.COMPLETED,
             AgentTaskStatus.PAUSED,

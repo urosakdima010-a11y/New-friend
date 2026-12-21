@@ -17,9 +17,12 @@ import androidx.sqlite.db.SupportSQLiteDatabase
         AgentStepEntity::class,
         AgentLogEntity::class,
         SkillEntity::class,
-        LearningExperienceEntity::class
+        LearningExperienceEntity::class,
+        AgentMessageEntity::class,
+        VerificationReportEntity::class,
+        ResourceUsageEntity::class
     ],
-    version = 2,
+    version = 3,
     exportSchema = false
 )
 abstract class MyAiDatabase : RoomDatabase() {
@@ -32,6 +35,9 @@ abstract class MyAiDatabase : RoomDatabase() {
     abstract fun agentLogDao(): AgentLogDao
     abstract fun skillDao(): SkillDao
     abstract fun learningExperienceDao(): LearningExperienceDao
+    abstract fun agentMessageDao(): AgentMessageDao
+    abstract fun verificationReportDao(): VerificationReportDao
+    abstract fun resourceUsageDao(): ResourceUsageDao
 
     companion object {
         val MIGRATION_1_2 = object : Migration(1, 2) {
@@ -140,6 +146,68 @@ abstract class MyAiDatabase : RoomDatabase() {
             }
         }
 
+        val MIGRATION_2_3 = object : Migration(2, 3) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `agent_messages` (
+                        `id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+                        `taskId` INTEGER NOT NULL,
+                        `fromAgent` TEXT NOT NULL,
+                        `toAgent` TEXT NOT NULL,
+                        `messageType` TEXT NOT NULL,
+                        `artifactKey` TEXT NOT NULL,
+                        `summary` TEXT NOT NULL,
+                        `payload` TEXT NOT NULL,
+                        `createdAt` INTEGER NOT NULL,
+                        FOREIGN KEY(`taskId`) REFERENCES `agent_tasks`(`id`) ON UPDATE NO ACTION ON DELETE CASCADE
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_agent_messages_taskId` ON `agent_messages` (`taskId`)")
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `verification_reports` (
+                        `id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+                        `taskId` INTEGER NOT NULL,
+                        `attemptNumber` INTEGER NOT NULL,
+                        `goalMatchScore` INTEGER NOT NULL,
+                        `completenessScore` INTEGER NOT NULL,
+                        `passed` INTEGER NOT NULL,
+                        `doneItemsJson` TEXT NOT NULL,
+                        `remainingItemsJson` TEXT NOT NULL,
+                        `contradictionsJson` TEXT NOT NULL,
+                        `retryAgentsJson` TEXT NOT NULL,
+                        `summary` TEXT NOT NULL,
+                        `createdAt` INTEGER NOT NULL,
+                        FOREIGN KEY(`taskId`) REFERENCES `agent_tasks`(`id`) ON UPDATE NO ACTION ON DELETE CASCADE
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_verification_reports_taskId` ON `verification_reports` (`taskId`)")
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `resource_usage_records` (
+                        `id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+                        `taskId` INTEGER,
+                        `agentRole` TEXT NOT NULL,
+                        `providerName` TEXT NOT NULL,
+                        `modelName` TEXT NOT NULL,
+                        `fallbackUsed` INTEGER NOT NULL,
+                        `economyMode` INTEGER NOT NULL,
+                        `estimatedInputTokens` INTEGER NOT NULL,
+                        `estimatedOutputTokens` INTEGER NOT NULL,
+                        `estimatedCostUsd` REAL NOT NULL,
+                        `durationMs` INTEGER NOT NULL,
+                        `createdAt` INTEGER NOT NULL
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_resource_usage_records_taskId` ON `resource_usage_records` (`taskId`)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_resource_usage_records_createdAt` ON `resource_usage_records` (`createdAt`)")
+            }
+        }
+
         @Volatile
         private var instance: MyAiDatabase? = null
 
@@ -150,7 +218,7 @@ abstract class MyAiDatabase : RoomDatabase() {
                     MyAiDatabase::class.java,
                     "my_ai_local.db"
                 )
-                    .addMigrations(MIGRATION_1_2)
+                    .addMigrations(MIGRATION_1_2, MIGRATION_2_3)
                     .build()
                     .also { instance = it }
             }

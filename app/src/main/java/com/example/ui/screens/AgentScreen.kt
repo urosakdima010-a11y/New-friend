@@ -87,10 +87,14 @@ import com.example.agent.AgentTaskStatus
 import com.example.agent.AgentTool
 import com.example.agent.AutonomyLevel
 import com.example.data.local.AgentLogEntity
+import com.example.data.local.AgentMessageEntity
 import com.example.data.local.AgentStepEntity
 import com.example.data.local.AgentTaskEntity
 import com.example.data.local.LearningExperienceEntity
 import com.example.data.local.SkillEntity
+import com.example.data.local.VerificationReportEntity
+import com.example.orchestrator.AgentRole
+import com.example.orchestrator.SelfVerifier
 import com.example.ui.MainViewModel
 import com.example.ui.components.EmptyStateBlock
 import com.example.ui.components.StatusPill
@@ -114,6 +118,9 @@ fun AgentScreen(
     val selectedTaskId by viewModel.selectedAgentTaskId.collectAsStateWithLifecycle()
     val selectedSteps by viewModel.selectedTaskSteps.collectAsStateWithLifecycle()
     val selectedLogs by viewModel.selectedTaskLogs.collectAsStateWithLifecycle()
+    val selectedMessages by viewModel.selectedTaskMessages.collectAsStateWithLifecycle()
+    val selectedVerification by viewModel.selectedTaskVerification.collectAsStateWithLifecycle()
+    val resourceSnapshot by viewModel.resourceSnapshot.collectAsStateWithLifecycle()
 
     var selectedTab by remember { mutableIntStateOf(0) }
     var goalInput by remember { mutableStateOf("") }
@@ -189,6 +196,51 @@ fun AgentScreen(
                                     MaterialTheme.colorScheme.secondary
                                 } else MaterialTheme.colorScheme.primary
                             )
+                        }
+
+                        // Central Brain Resource & Budget Bar
+                        Surface(
+                            shape = RoundedCornerShape(14.dp),
+                            color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                            border = BorderStroke(
+                                1.dp,
+                                if (resourceSnapshot.budgetExceeded) MaterialTheme.colorScheme.error.copy(alpha = 0.6f)
+                                else MaterialTheme.colorScheme.outlineVariant
+                            ),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
+                                Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                    val costStr = String.format(Locale.US, "%.3f", resourceSnapshot.todayCostUsd)
+                                    val limitStr = String.format(Locale.US, "%.2f", resourceSnapshot.dailyBudgetUsd)
+                                    Text(
+                                        text = if (resourceSnapshot.budgetExceeded) {
+                                            "Лимит достигнут ($costStr / $limitStr $) · локальный режим"
+                                        } else {
+                                            "Бюджет сегодня: $$costStr / $$limitStr · токены ~${resourceSnapshot.totalTokensToday}"
+                                        },
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = if (resourceSnapshot.budgetExceeded) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                    LinearProgressIndicator(
+                                        progress = { resourceSnapshot.budgetRatio },
+                                        modifier = Modifier.fillMaxWidth().height(4.dp).clip(RoundedCornerShape(999.dp)),
+                                        color = if (resourceSnapshot.budgetExceeded) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.secondary
+                                    )
+                                }
+                                FilterChip(
+                                    selected = settings.economyMode,
+                                    onClick = { viewModel.setEconomyMode(!settings.economyMode) },
+                                    label = { Text(if (settings.economyMode) "Эконом ✓" else "Эконом") },
+                                    modifier = Modifier.testTag("agent_economy_chip")
+                                )
+                            }
                         }
 
                         // Autonomy Mode Selector
@@ -346,12 +398,14 @@ fun AgentScreen(
         }
     }
 
-    // Full Step-by-Step Task Journal Sheet
+    // Full Step-by-Step Task Journal + Inter-Agent Bus + Self-Verification Sheet
     if (showDetailSheet && selectedTask != null) {
         TaskDetailsSheet(
             task = selectedTask,
             steps = selectedSteps,
             logs = selectedLogs,
+            messages = selectedMessages,
+            verification = selectedVerification,
             onPause = { viewModel.pauseAgentTask(selectedTask.id) },
             onResume = { viewModel.resumeAgentTask(selectedTask.id) },
             onCancel = { viewModel.cancelAgentTask(selectedTask.id) },
@@ -525,9 +579,9 @@ private fun ActiveTasksTab(
                 Text("Быстрый запуск примеров", style = MaterialTheme.typography.titleSmall)
             }
             val examples = listOf(
-                "Собери сводку моей памяти, активных напоминаний и посчитай (24 * 15) + 120",
-                "Составь план на день с учётом моих напоминаний и поставь напоминание через 30 минут выпить воды",
-                "Посчитай бюджет 4500 * 3 - 1200 и открой настройки Wi-Fi"
+                "Найди идеи планирования дня, учти мою память, составь план, посчитай бюджет (24 * 15) + 120 и напомни через 30 минут",
+                "Проанализируй задачу и напиши функцию на Kotlin для проверки email с учётом безопасности",
+                "Посчитай 4500 * 3 - 1200 и открой настройки Wi-Fi"
             )
             items(examples) { prompt ->
                 Surface(
@@ -952,6 +1006,8 @@ private fun TaskDetailsSheet(
     task: AgentTaskEntity,
     steps: List<AgentStepEntity>,
     logs: List<AgentLogEntity>,
+    messages: List<AgentMessageEntity>,
+    verification: VerificationReportEntity?,
     onPause: () -> Unit,
     onResume: () -> Unit,
     onCancel: () -> Unit,
@@ -1033,6 +1089,106 @@ private fun TaskDetailsSheet(
                         }
                         if (step.errorMessage.isNotBlank()) {
                             Text("⚠ ${step.errorMessage}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
+                        }
+                    }
+                }
+            }
+
+            if (verification != null) {
+                item {
+                    val doneItems = remember(verification.doneItemsJson) {
+                        SelfVerifier.decodeStringList(verification.doneItemsJson)
+                    }
+                    val remainingItems = remember(verification.remainingItemsJson) {
+                        SelfVerifier.decodeStringList(verification.remainingItemsJson)
+                    }
+                    val contradictions = remember(verification.contradictionsJson) {
+                        SelfVerifier.decodeStringList(verification.contradictionsJson)
+                    }
+                    Surface(
+                        shape = RoundedCornerShape(14.dp),
+                        color = if (verification.passed) {
+                            MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.35f)
+                        } else {
+                            MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.30f)
+                        },
+                        border = BorderStroke(
+                            1.dp,
+                            if (verification.passed) MaterialTheme.colorScheme.secondary else MaterialTheme.colorScheme.error
+                        )
+                    ) {
+                        Column(
+                            modifier = Modifier.fillMaxWidth().padding(12.dp),
+                            verticalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Text(
+                                    if (verification.passed) "Самопроверка пройдена ✓" else "Самопроверка выявила пробелы",
+                                    style = MaterialTheme.typography.titleSmall,
+                                    modifier = Modifier.weight(1f)
+                                )
+                                Text(
+                                    "попытка #${verification.attemptNumber}",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                            Text(
+                                "Соответствие цели: ${verification.goalMatchScore}% · Полнота: ${verification.completenessScore}%",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.secondary
+                            )
+                            doneItems.forEach { Text("✓ $it", style = MaterialTheme.typography.labelSmall) }
+                            remainingItems.forEach {
+                                Text("• Осталось: $it", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.error)
+                            }
+                            contradictions.forEach {
+                                Text("⚠ $it", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.error)
+                            }
+                        }
+                    }
+                }
+            }
+
+            if (messages.isNotEmpty()) {
+                item {
+                    HorizontalDivider()
+                    Text("Обмен между агентами (${messages.size})", style = MaterialTheme.typography.titleSmall)
+                }
+                items(messages, key = { "msg_${it.id}" }) { msg ->
+                    val fromLabel = AgentRole.fromKey(msg.fromAgent).shortLabel
+                    val toLabel = AgentRole.fromKey(msg.toAgent).shortLabel
+                    Surface(
+                        shape = RoundedCornerShape(12.dp),
+                        color = MaterialTheme.colorScheme.surfaceContainer
+                    ) {
+                        Column(
+                            modifier = Modifier.fillMaxWidth().padding(10.dp),
+                            verticalArrangement = Arrangement.spacedBy(3.dp)
+                        ) {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Text(
+                                    "$fromLabel → $toLabel",
+                                    style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
+                                    color = MaterialTheme.colorScheme.primary,
+                                    modifier = Modifier.weight(1f)
+                                )
+                                Text(
+                                    msg.messageType,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.secondary
+                                )
+                            }
+                            Text(msg.summary, style = MaterialTheme.typography.bodySmall)
+                            if (msg.payload.isNotBlank() && msg.payload != msg.summary) {
+                                Text(
+                                    msg.payload.take(220),
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    maxLines = 4,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
                         }
                     }
                 }

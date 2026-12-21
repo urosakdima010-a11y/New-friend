@@ -32,19 +32,76 @@ jobs:
           distribution: temurin
           java-version: "21"
 
-      - name: Подготовка Android SDK
-        uses: android-actions/setup-android@v3
-
-      - name: Принятие лицензий и установка платформы SDK 37
+      - name: Подготовка Android SDK и принятие лицензий
         shell: bash
         run: |
-          yes | sdkmanager --licenses > /dev/null || true
-          sdkmanager --install "platform-tools" || true
-          if sdkmanager --list | grep -q "platforms;android-37.0"; then
-            sdkmanager --install "platforms;android-37.0" || true
-          elif sdkmanager --list | grep -q "platforms;android-37"; then
-            sdkmanager --install "platforms;android-37" || true
+          set +e
+          set +o pipefail
+
+          SDK_ROOT="${ANDROID_SDK_ROOT:-${ANDROID_HOME:-/usr/local/lib/android/sdk}}"
+          mkdir -p "$SDK_ROOT"
+          echo "ANDROID_HOME=$SDK_ROOT" >> "$GITHUB_ENV"
+          echo "ANDROID_SDK_ROOT=$SDK_ROOT" >> "$GITHUB_ENV"
+          echo "$SDK_ROOT/platform-tools" >> "$GITHUB_PATH"
+
+          # Find existing sdkmanager on ubuntu-latest runner (or download official cmdline-tools as fallback)
+          SDKMANAGER=""
+          for candidate in \
+            "$SDK_ROOT/cmdline-tools/latest/bin/sdkmanager" \
+            "$SDK_ROOT"/cmdline-tools/*/bin/sdkmanager \
+            "$(command -v sdkmanager 2>/dev/null)"; do
+            if [ -n "$candidate" ] && [ -x "$candidate" ]; then
+              SDKMANAGER="$candidate"
+              break
+            fi
+          done
+
+          if [ -z "$SDKMANAGER" ]; then
+            echo "sdkmanager не найден — загружаю официальные Android command-line tools..."
+            TMP_ZIP="/tmp/cmdline-tools.zip"
+            curl -fsSL "https://dl.google.com/android/repository/commandlinetools-linux-11076708_latest.zip" -o "$TMP_ZIP"
+            rm -rf "$SDK_ROOT/cmdline-tools/tmp" "$SDK_ROOT/cmdline-tools/latest"
+            mkdir -p "$SDK_ROOT/cmdline-tools/tmp"
+            unzip -q "$TMP_ZIP" -d "$SDK_ROOT/cmdline-tools/tmp"
+            mv "$SDK_ROOT/cmdline-tools/tmp/cmdline-tools" "$SDK_ROOT/cmdline-tools/latest"
+            rm -rf "$SDK_ROOT/cmdline-tools/tmp" "$TMP_ZIP"
+            SDKMANAGER="$SDK_ROOT/cmdline-tools/latest/bin/sdkmanager"
           fi
+
+          echo "$(dirname "$SDKMANAGER")" >> "$GITHUB_PATH"
+          echo "Использую SDK: $SDK_ROOT"
+          echo "Использую sdkmanager: $SDKMANAGER"
+
+          # Accept all Android SDK licenses non-interactively (avoid SIGPIPE failures)
+          yes | "$SDKMANAGER" --sdk_root="$SDK_ROOT" --licenses > /dev/null 2>&1 || true
+
+          # Always ensure platform-tools
+          "$SDKMANAGER" --sdk_root="$SDK_ROOT" "platform-tools" || true
+
+          # Inspect available packages once and install SDK 37 + latest build-tools if listed
+          PKG_LIST="$("$SDKMANAGER" --sdk_root="$SDK_ROOT" --list 2>/dev/null || true)"
+          if echo "$PKG_LIST" | grep -qE "platforms;android-37\.0(\s|$)"; then
+            "$SDKMANAGER" --sdk_root="$SDK_ROOT" "platforms;android-37.0" || true
+          elif echo "$PKG_LIST" | grep -qE "platforms;android-37(\s|$)"; then
+            "$SDKMANAGER" --sdk_root="$SDK_ROOT" "platforms;android-37" || true
+          else
+            echo "Платформа android-37 не найдена в --list; Gradle загрузит нужную версию автоматически при наличии лицензий."
+          fi
+
+          BUILD_TOOLS="$(echo "$PKG_LIST" | grep -oE 'build-tools;3[67]\.[0-9]+\.[0-9]+' | sort -V | tail -n 1)"
+          if [ -n "$BUILD_TOOLS" ]; then
+            echo "Устанавливаю $BUILD_TOOLS"
+            "$SDKMANAGER" --sdk_root="$SDK_ROOT" "$BUILD_TOOLS" || true
+          fi
+
+          # Pre-accept standard hash license files if not written by sdkmanager
+          mkdir -p "$SDK_ROOT/licenses"
+          grep -q "24333f8a63b6825ea9c5514f83c2829b004d1fee" "$SDK_ROOT/licenses/android-sdk-license" 2>/dev/null || \
+            printf "\n8933bad161af4178b1185d1a37fbf41ea5269c55\nd56f5187479451eabf01fb78af6dfcb131a6481e\n24333f8a63b6825ea9c5514f83c2829b004d1fee\n" >> "$SDK_ROOT/licenses/android-sdk-license"
+          grep -q "84831b9409646a918e30573bab4c9c91346d8abd" "$SDK_ROOT/licenses/android-sdk-preview-license" 2>/dev/null || \
+            printf "\n84831b9409646a918e30573bab4c9c91346d8abd\n" >> "$SDK_ROOT/licenses/android-sdk-preview-license"
+
+          exit 0
 
       - name: Настройка кэша Gradle
         uses: gradle/actions/setup-gradle@v4

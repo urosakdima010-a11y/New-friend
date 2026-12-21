@@ -21,6 +21,7 @@ import com.example.ai.OfflineRuleBasedEngine
 import com.example.ai.SearchResult
 import com.example.ai.SecureSearchClient
 import com.example.data.local.AgentLogEntity
+import com.example.data.local.AgentMessageEntity
 import com.example.data.local.AgentStepEntity
 import com.example.data.local.AgentTaskEntity
 import com.example.data.local.ConversationEntity
@@ -29,6 +30,8 @@ import com.example.data.local.MemoryFactEntity
 import com.example.data.local.MessageEntity
 import com.example.data.local.ReminderEntity
 import com.example.data.local.SkillEntity
+import com.example.data.local.VerificationReportEntity
+import com.example.orchestrator.ResourceSnapshot
 import com.example.data.model.ActionKind
 import com.example.data.model.ChatAttachment
 import com.example.data.model.ChatJsonCodec
@@ -71,6 +74,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private val agentWorkScheduler = app.agentWorkScheduler
     private val skillsManager = app.skillsManager
     private val memoryManager = app.memoryManager
+    private val resourceManager = app.resourceManager
+    private val aiOrchestrator = app.aiOrchestrator
 
     private val offlineEngine = OfflineRuleBasedEngine()
     private val customCloudEngine = CustomCloudProviderEngine(settingsRepo)
@@ -145,6 +150,18 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     val selectedTaskLogs: StateFlow<List<AgentLogEntity>> = _selectedAgentTaskId
         .flatMapLatest { id -> if (id == null) flowOf(emptyList()) else agentExecutor.observeLogs(id) }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
+
+    val selectedTaskMessages: StateFlow<List<AgentMessageEntity>> = _selectedAgentTaskId
+        .flatMapLatest { id -> if (id == null) flowOf(emptyList()) else aiOrchestrator.observeMessages(id) }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
+
+    val selectedTaskVerification: StateFlow<VerificationReportEntity?> = _selectedAgentTaskId
+        .flatMapLatest { id -> if (id == null) flowOf(null) else aiOrchestrator.observeLatestVerification(id) }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), null)
+
+    val resourceSnapshot: StateFlow<ResourceSnapshot> = resourceManager
+        .observeTodaySnapshot(settingsRepo.settingsFlow)
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), ResourceSnapshot())
 
     private val _automationSuggestions = MutableStateFlow<List<AutomationSuggestion>>(emptyList())
     val automationSuggestions: StateFlow<List<AutomationSuggestion>> = _automationSuggestions.asStateFlow()
@@ -284,11 +301,11 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             _stagedAttachments.value = emptyList()
         }
 
-        // Route explicit autonomous task triggers ("My AI, выполни эту задачу: ...") to the Agent!
-        val agentGoal = if (overridePrompt == null && attachments.isEmpty()) {
-            AgentTriggerParser.extractGoalOrNull(effectivePrompt)
-        } else null
-        if (agentGoal != null) {
+        // Route explicit autonomous triggers or complex multi-step requests to the Central Brain (AIOrchestrator)
+        val shouldOrchestrate = overridePrompt == null && attachments.isEmpty() &&
+            aiOrchestrator.shouldOrchestrateFromConversation(effectivePrompt)
+        if (shouldOrchestrate) {
+            val agentGoal = AgentTriggerParser.extractGoalOrNull(effectivePrompt) ?: effectivePrompt
             viewModelScope.launch {
                 val convId = _activeConversationId.value ?: run {
                     val newId = repo.createConversation(agentGoal.take(40))
@@ -297,15 +314,19 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     newId
                 }
                 repo.insertMessage(convId, "user", effectivePrompt)
+                val routing = aiOrchestrator.classifyAndRoute(agentGoal)
                 val level = settings.value.defaultAutonomyLevel
-                val taskId = agentExecutor.createTask(agentGoal, level)
+                val taskId = aiOrchestrator.createOrchestratedTask(agentGoal, source = "chat", autonomyLevel = level)
                 _selectedAgentTaskId.value = taskId
                 agentWorkScheduler.enqueueTaskNow(taskId)
                 repo.insertMessage(
                     conversationId = convId,
                     role = "assistant",
-                    content = "Принял автономную задачу: **«$agentGoal»**.\n\nРежим: **${level.titleRu}**. Планирование и выполнение запущены в фоне через WorkManager — следить за этапами, журналом и подтверждать чувствительные действия можно во вкладке **«Агент»**.",
-                    providerLabel = "Агент My AI · Задача #$taskId"
+                    content = "Центральный координатор принял задачу: **«$agentGoal»**.\n\n" +
+                        "Маршрут: **${routing.category.titleRu}** (${routing.complexity.titleRu}) · модель **`${routing.primaryModel}`**.\n" +
+                        "Команда агентов: **${routing.assignedAgents.joinToString(" → ") { it.shortLabel }}**.\n\n" +
+                        "Отслеживать обмен сообщениями между агентами, самопроверку и подтверждать действия можно во вкладке **«Агент»**.",
+                    providerLabel = "AI Orchestrator · Задача #$taskId"
                 )
             }
             return
@@ -822,16 +843,40 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         if (cleanGoal.isBlank()) return
         viewModelScope.launch {
             val level = autonomyOverride ?: settings.value.defaultAutonomyLevel
-            val taskId = agentExecutor.createTask(cleanGoal, level, isScheduled, intervalHours)
-            _selectedAgentTaskId.value = taskId
+            val taskId = aiOrchestrator.createOrchestratedTask(cleanGoal, source = "agent", autonomyLevel = level)
             if (isScheduled) {
+                app.database.agentTaskDao().getById(taskId)?.let { entity ->
+                    app.database.agentTaskDao().update(entity.copy(isScheduled = true, scheduleIntervalHours = intervalHours))
+                }
                 agentWorkScheduler.scheduleRecurringTask(taskId, intervalHours)
-                _snackbarMessage.value = "Задача поставлена на автозапуск (каждые $intervalHours ч.)"
+                _snackbarMessage.value = "Мультиагентная задача поставлена на автозапуск (каждые $intervalHours ч.)"
             } else {
-                _snackbarMessage.value = "Агент принял задачу — выполнение запущено в фоне"
+                _snackbarMessage.value = "Координатор запустил команду агентов в фоне"
             }
+            _selectedAgentTaskId.value = taskId
             agentWorkScheduler.enqueueTaskNow(taskId)
         }
+    }
+
+    fun setEconomyMode(enabled: Boolean) = viewModelScope.launch {
+        settingsRepo.updateResourceControls(economyMode = enabled)
+        _snackbarMessage.value = if (enabled) "Экономный режим API включён" else "Экономный режим выключен"
+    }
+
+    fun setDailyBudgetUsd(budget: Float) = viewModelScope.launch {
+        settingsRepo.updateResourceControls(dailyBudgetUsd = budget)
+    }
+
+    fun setMaxTaskRetries(retries: Int) = viewModelScope.launch {
+        settingsRepo.updateResourceControls(maxTaskRetries = retries)
+    }
+
+    fun setMaxOrchestrationSteps(steps: Int) = viewModelScope.launch {
+        settingsRepo.updateResourceControls(maxOrchestrationSteps = steps)
+    }
+
+    fun setSelfVerificationEnabled(enabled: Boolean) = viewModelScope.launch {
+        settingsRepo.updateResourceControls(enableSelfVerification = enabled)
     }
 
     fun approveAgentStep(taskId: Long, stepId: Long) = viewModelScope.launch {

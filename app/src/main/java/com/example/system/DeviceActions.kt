@@ -77,8 +77,14 @@ object DeviceActions {
             "sound" -> Intent(Settings.ACTION_SOUND_SETTINGS)
             "display" -> Intent(Settings.ACTION_DISPLAY_SETTINGS)
             "battery" -> Intent(Settings.ACTION_BATTERY_SAVER_SETTINGS)
-            "notifications" -> Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).apply {
-                putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName)
+            "notifications" -> if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.O) {
+                Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).apply {
+                    putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName)
+                }
+            } else {
+                Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS).apply {
+                    data = Uri.fromParts("package", context.packageName, null)
+                }
             }
             "language" -> Intent(Settings.ACTION_LOCALE_SETTINGS)
             "apps" -> Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS).apply {
@@ -86,13 +92,19 @@ object DeviceActions {
             }
             "date" -> Intent(Settings.ACTION_DATE_SETTINGS)
             "about" -> Intent(Settings.ACTION_DEVICE_INFO_SETTINGS)
-            "exact_alarm" -> if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.S) {
-                Intent(Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM).apply {
-                    data = Uri.fromParts("package", context.packageName, null)
+            "exact_alarm" -> when {
+                android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.S -> {
+                    Intent(Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM).apply {
+                        data = Uri.fromParts("package", context.packageName, null)
+                    }
                 }
-            } else {
-                Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).apply {
-                    putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName)
+                android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.O -> {
+                    Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).apply {
+                        putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName)
+                    }
+                }
+                else -> Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS).apply {
+                    data = Uri.fromParts("package", context.packageName, null)
                 }
             }
             else -> Intent(Settings.ACTION_SETTINGS)
