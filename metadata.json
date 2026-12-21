@@ -1,0 +1,6 @@
+{
+  "name": "My AI",
+  "description": "Личный AI-помощник на русском языке с голосовым вводом, озвучкой, локальной памятью, напоминаниями и офлайн-режимом.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

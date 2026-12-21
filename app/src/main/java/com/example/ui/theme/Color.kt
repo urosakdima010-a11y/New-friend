@@ -1,0 +1,36 @@
+package com.example.ui.theme
+
+import androidx.compose.ui.graphics.Color
+
+// Primary brand accents (Blue, Turquoise, Purple)
+val ElectricBlue = Color(0xFF4C8DFF)
+val ElectricBlueSoft = Color(0xFF7CAEFF)
+val LuminousTurquoise = Color(0xFF2CE0D2)
+val TurquoiseDeep = Color(0xFF0FA89D)
+val RoyalPurple = Color(0xFF9D74FF)
+val PurpleDeep = Color(0xFF6B46C8)
+
+// Dark obsidian palette (primary requested aesthetic)
+val ObsidianVoid = Color(0xFF070B14)
+val DeepNavy = Color(0xFF0C1222)
+val CardSurfaceDark = Color(0xFF121B30)
+val CardSurfaceHighDark = Color(0xFF192540)
+val BorderSubtleDark = Color(0xFF243456)
+val TextPrimaryDark = Color(0xFFEEF3FF)
+val TextSecondaryDark = Color(0xFF98A7C7)
+val TextMutedDark = Color(0xFF68799B)
+val ErrorRoseDark = Color(0xFFFF6B8A)
+val ErrorContainerDark = Color(0xFF3A1624)
+
+// Crisp light palette (for optional light theme setting)
+val LightCanvas = Color(0xFFF4F7FD)
+val LightSurface = Color(0xFFFFFFFF)
+val LightSurfaceHigh = Color(0xFFE9EFFB)
+val BorderSubtleLight = Color(0xFFD0DBF0)
+val TextPrimaryLight = Color(0xFF0F172A)
+val TextSecondaryLight = Color(0xFF475569)
+val BlueLight = Color(0xFF2563EB)
+val TurquoiseLight = Color(0xFF0D9488)
+val PurpleLight = Color(0xFF7C3AED)
+val ErrorLight = Color(0xFFDC2626)
+val ErrorContainerLight = Color(0xFFFEE2E2)

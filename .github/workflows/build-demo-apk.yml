@@ -1,0 +1,167 @@
+name: Build Demo APK & Agent Tests
+
+on:
+  push:
+    branches:
+      - main
+      - master
+    tags:
+      - "v*"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: build-demo-apk-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build-and-verify:
+    name: Сборка APK и проверка автономного агента
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+
+    steps:
+      - name: Загрузка исходного кода
+        uses: actions/checkout@v4
+
+      - name: Подготовка среды Java (JDK 21)
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
+
+      - name: Подготовка Android SDK
+        uses: android-actions/setup-android@v3
+
+      - name: Принятие лицензий и установка платформы SDK 37
+        shell: bash
+        run: |
+          yes | sdkmanager --licenses > /dev/null || true
+          sdkmanager --install "platform-tools" || true
+          if sdkmanager --list | grep -q "platforms;android-37.0"; then
+            sdkmanager --install "platforms;android-37.0" || true
+          elif sdkmanager --list | grep -q "platforms;android-37"; then
+            sdkmanager --install "platforms;android-37" || true
+          fi
+
+      - name: Настройка кэша Gradle
+        uses: gradle/actions/setup-gradle@v4
+
+      - name: Подготовка ключа debug-подписи
+        shell: bash
+        run: |
+          if [ ! -f debug.keystore ]; then
+            if [ -s debug.keystore.base64 ]; then
+              tr -d '\r\n' < debug.keystore.base64 | base64 -d > debug.keystore
+              echo "Ключ debug.keystore восстановлен из debug.keystore.base64."
+            else
+              keytool -genkeypair -v \
+                -keystore debug.keystore \
+                -storepass android \
+                -alias androiddebugkey \
+                -keypass android \
+                -keyalg RSA \
+                -keysize 2048 \
+                -validity 10000 \
+                -dname "CN=Android Debug,O=Android,C=US"
+              echo "Создан стандартный debug.keystore для сборки."
+            fi
+          fi
+          chmod +x gradlew
+
+      - name: Прогон демо-тестов автономного агента и логики
+        id: tests
+        shell: bash
+        run: ./gradlew :app:testDebugUnitTest --stacktrace
+
+      - name: Публикация отчёта о тестах (agent-demo-test-report)
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: agent-demo-test-report
+          path: |
+            app/build/reports/tests/testDebugUnitTest/
+            app/build/test-results/testDebugUnitTest/
+          if-no-files-found: warn
+          retention-days: 30
+
+      - name: Сборка устанавливаемого APK
+        id: build_apk
+        shell: bash
+        run: ./gradlew :app:assembleDebug --stacktrace
+
+      - name: Публикация APK (my-ai-debug-apk)
+        uses: actions/upload-artifact@v4
+        with:
+          name: my-ai-debug-apk
+          path: app/build/outputs/apk/debug/app-debug.apk
+          if-no-files-found: error
+          retention-days: 30
+
+      - name: Создание постоянного релиза для тега версии
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          name: "My AI ${{ github.ref_name }}"
+          generate_release_notes: true
+          files: app/build/outputs/apk/debug/app-debug.apk
+
+      - name: Формирование сводки демонстрационных артефактов
+        if: always()
+        shell: bash
+        run: |
+          python3 - <<'EOF' >> "$GITHUB_STEP_SUMMARY"
+          import glob
+          import os
+          import xml.etree.ElementTree as ET
+
+          total = failures = errors = skipped = 0
+          suites = []
+          for path in sorted(glob.glob("app/build/test-results/testDebugUnitTest/TEST-*.xml")):
+              try:
+                  root = ET.parse(path).getroot()
+                  t = int(root.attrib.get("tests", 0))
+                  f = int(root.attrib.get("failures", 0))
+                  e = int(root.attrib.get("errors", 0))
+                  s = int(root.attrib.get("skipped", 0))
+                  total += t
+                  failures += f
+                  errors += e
+                  skipped += s
+                  suites.append((root.attrib.get("name", os.path.basename(path)), t, f + e, s))
+              except Exception:
+                  pass
+
+          passed = max(0, total - failures - errors - skipped)
+          apk_path = "app/build/outputs/apk/debug/app-debug.apk"
+          if os.path.isfile(apk_path):
+              size_mb = os.path.getsize(apk_path) / (1024 * 1024)
+              apk_info = f"Готов ({size_mb:.2f} МБ)"
+          else:
+              apk_info = "Не собран"
+
+          print("## Демонстрационные артефакты My AI")
+          print("")
+          print("| Параметр | Результат |")
+          print("|---|---|")
+          print(f"| **Устанавливаемый APK (`my-ai-debug-apk`)** | {apk_info} |")
+          print(f"| **Автотесты (`agent-demo-test-report`)** | Пройдено {passed} из {total} (ошибок: {failures + errors}, пропущено: {skipped}) |")
+          print("")
+          if suites:
+              print("### Детализация наборов проверок")
+              print("")
+              print("| Набор тестов | Всего | Ошибок | Пропущено |")
+              print("|---|---:|---:|---:|")
+              for name, t, fe, s in suites:
+                  short_name = name.split(".")[-1]
+                  print(f"| `{short_name}` | {t} | {fe} | {s} |")
+              print("")
+          print("### Как установить на Android")
+          print("1. Скачайте артефакт **`my-ai-debug-apk`** со страницы этого запуска.")
+          print("2. Распакуйте ZIP-архив и нажмите на **`app-debug.apk`** на телефоне.")
+          print("3. При запросе разрешите установку из браузера/файлового менеджера и нажмите **«Установить»**.")
+          print("")
+          print("> **Примечание о Firebase App Check:** в локальной debug-сборке без зарегистрированного debug-токена облачный Gemini может отклонять запросы до добавления токена устройства в Firebase Console → App Check. Автономный агент (локальный планировщик, память, навыки, восстановление после ошибок, математика и история задач) работает полностью автономно без сети.")
+          EOF

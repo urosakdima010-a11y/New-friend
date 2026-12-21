@@ -1,0 +1,253 @@
+package com.example.data.settings
+
+import android.content.Context
+import androidx.datastore.core.DataStore
+import androidx.datastore.preferences.core.Preferences
+import androidx.datastore.preferences.core.booleanPreferencesKey
+import androidx.datastore.preferences.core.edit
+import androidx.datastore.preferences.core.floatPreferencesKey
+import androidx.datastore.preferences.core.stringPreferencesKey
+import androidx.datastore.preferences.preferencesDataStore
+import com.example.agent.AutonomyLevel
+import com.example.core.SecureKeyStore
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.map
+
+private val Context.myAiDataStore: DataStore<Preferences> by preferencesDataStore(name = "my_ai_settings")
+
+enum class AppLanguage(val code: String, val labelRu: String, val labelEn: String) {
+    RUSSIAN("ru", "Русский", "Russian"),
+    ENGLISH("en", "English", "English")
+}
+
+enum class ThemeMode(val key: String, val labelRu: String) {
+    DARK("dark", "Тёмная"),
+    LIGHT("light", "Светлая"),
+    SYSTEM("system", "Системная")
+}
+
+enum class AiProviderType(val key: String, val titleRu: String, val subtitleRu: String) {
+    FIREBASE_GEMINI(
+        "firebase_gemini",
+        "Gemini (Firebase AI Logic)",
+        "Встроенное облачное подключение без API-ключей"
+    ),
+    CUSTOM_OPENAI_COMPATIBLE(
+        "custom_openai",
+        "Свой облачный провайдер",
+        "OpenAI-совместимый HTTPS endpoint с вашим ключом"
+    ),
+    OFFLINE_LOCAL(
+        "offline_local",
+        "Офлайн-режим",
+        "Локальный движок (готово к подключению on-device LLM)"
+    )
+}
+
+data class AppSettings(
+    val language: AppLanguage = AppLanguage.RUSSIAN,
+    val themeMode: ThemeMode = ThemeMode.DARK,
+    val providerType: AiProviderType = AiProviderType.FIREBASE_GEMINI,
+    val geminiPrimaryModel: String = "gemini-4-hydrogen",
+    val customEndpointUrl: String = "",
+    val customModelName: String = "",
+    val hasCustomApiKey: Boolean = false,
+    val customApiKeyMasked: String = "",
+    val offlineModeForced: Boolean = false,
+    val searchEnabled: Boolean = false,
+    val searchBackendUrl: String = "",
+    val hasSearchApiKey: Boolean = false,
+    val searchApiKeyMasked: String = "",
+    val autoSpeakReplies: Boolean = false,
+    val ttsRate: Float = 1.0f,
+    val ttsPitch: Float = 1.0f,
+    val ttsLocaleTag: String = "ru-RU",
+    val speechLocaleTag: String = "ru-RU",
+    val useMemoryInPrompts: Boolean = true,
+    val suggestMemoryFacts: Boolean = true,
+    val confirmSensitiveActions: Boolean = true,
+    val defaultAutonomyLevel: AutonomyLevel = AutonomyLevel.AUTONOMOUS
+)
+
+class SettingsRepository(private val context: Context) {
+    private object Keys {
+        val LANGUAGE = stringPreferencesKey("language")
+        val THEME_MODE = stringPreferencesKey("theme_mode")
+        val PROVIDER_TYPE = stringPreferencesKey("provider_type")
+        val GEMINI_MODEL = stringPreferencesKey("gemini_model")
+        val CUSTOM_ENDPOINT = stringPreferencesKey("custom_endpoint")
+        val CUSTOM_MODEL = stringPreferencesKey("custom_model")
+        val CUSTOM_API_KEY_ENC = stringPreferencesKey("custom_api_key_enc")
+        val CUSTOM_API_KEY_MASK = stringPreferencesKey("custom_api_key_mask")
+        val OFFLINE_FORCED = booleanPreferencesKey("offline_forced")
+        val SEARCH_ENABLED = booleanPreferencesKey("search_enabled")
+        val SEARCH_BACKEND_URL = stringPreferencesKey("search_backend_url")
+        val SEARCH_API_KEY_ENC = stringPreferencesKey("search_api_key_enc")
+        val SEARCH_API_KEY_MASK = stringPreferencesKey("search_api_key_mask")
+        val AUTO_SPEAK = booleanPreferencesKey("auto_speak")
+        val TTS_RATE = floatPreferencesKey("tts_rate")
+        val TTS_PITCH = floatPreferencesKey("tts_pitch")
+        val TTS_LOCALE = stringPreferencesKey("tts_locale")
+        val SPEECH_LOCALE = stringPreferencesKey("speech_locale")
+        val USE_MEMORY = booleanPreferencesKey("use_memory")
+        val SUGGEST_MEMORY = booleanPreferencesKey("suggest_memory")
+        val CONFIRM_ACTIONS = booleanPreferencesKey("confirm_actions")
+        val AUTONOMY_LEVEL = stringPreferencesKey("autonomy_level")
+    }
+
+    val settingsFlow: Flow<AppSettings> = context.myAiDataStore.data.map { prefs ->
+        val encCustom = prefs[Keys.CUSTOM_API_KEY_ENC].orEmpty()
+        val encSearch = prefs[Keys.SEARCH_API_KEY_ENC].orEmpty()
+        AppSettings(
+            language = AppLanguage.entries.firstOrNull { it.code == prefs[Keys.LANGUAGE] }
+                ?: AppLanguage.RUSSIAN,
+            themeMode = ThemeMode.entries.firstOrNull { it.key == prefs[Keys.THEME_MODE] }
+                ?: ThemeMode.DARK,
+            providerType = AiProviderType.entries.firstOrNull { it.key == prefs[Keys.PROVIDER_TYPE] }
+                ?: AiProviderType.FIREBASE_GEMINI,
+            geminiPrimaryModel = prefs[Keys.GEMINI_MODEL]?.takeIf { it.isNotBlank() }
+                ?: "gemini-4-hydrogen",
+            customEndpointUrl = prefs[Keys.CUSTOM_ENDPOINT].orEmpty(),
+            customModelName = prefs[Keys.CUSTOM_MODEL].orEmpty(),
+            hasCustomApiKey = encCustom.isNotBlank(),
+            customApiKeyMasked = prefs[Keys.CUSTOM_API_KEY_MASK].orEmpty(),
+            offlineModeForced = prefs[Keys.OFFLINE_FORCED] ?: false,
+            searchEnabled = prefs[Keys.SEARCH_ENABLED] ?: false,
+            searchBackendUrl = prefs[Keys.SEARCH_BACKEND_URL].orEmpty(),
+            hasSearchApiKey = encSearch.isNotBlank(),
+            searchApiKeyMasked = prefs[Keys.SEARCH_API_KEY_MASK].orEmpty(),
+            autoSpeakReplies = prefs[Keys.AUTO_SPEAK] ?: false,
+            ttsRate = (prefs[Keys.TTS_RATE] ?: 1.0f).coerceIn(0.6f, 1.6f),
+            ttsPitch = (prefs[Keys.TTS_PITCH] ?: 1.0f).coerceIn(0.7f, 1.3f),
+            ttsLocaleTag = prefs[Keys.TTS_LOCALE]?.takeIf { it.isNotBlank() } ?: "ru-RU",
+            speechLocaleTag = prefs[Keys.SPEECH_LOCALE]?.takeIf { it.isNotBlank() } ?: "ru-RU",
+            useMemoryInPrompts = prefs[Keys.USE_MEMORY] ?: true,
+            suggestMemoryFacts = prefs[Keys.SUGGEST_MEMORY] ?: true,
+            confirmSensitiveActions = prefs[Keys.CONFIRM_ACTIONS] ?: true,
+            defaultAutonomyLevel = AutonomyLevel.entries.firstOrNull { it.key == prefs[Keys.AUTONOMY_LEVEL] }
+                ?: AutonomyLevel.AUTONOMOUS
+        )
+    }
+
+    suspend fun getSnapshot(): AppSettings = settingsFlow.first()
+
+    suspend fun updateLanguage(language: AppLanguage) {
+        context.myAiDataStore.edit { it[Keys.LANGUAGE] = language.code }
+    }
+
+    suspend fun updateThemeMode(mode: ThemeMode) {
+        context.myAiDataStore.edit { it[Keys.THEME_MODE] = mode.key }
+    }
+
+    suspend fun updateProviderType(type: AiProviderType) {
+        context.myAiDataStore.edit { it[Keys.PROVIDER_TYPE] = type.key }
+    }
+
+    suspend fun updateGeminiModel(model: String) {
+        context.myAiDataStore.edit { it[Keys.GEMINI_MODEL] = model.trim() }
+    }
+
+    suspend fun updateCustomProvider(endpointUrl: String, modelName: String) {
+        context.myAiDataStore.edit {
+            it[Keys.CUSTOM_ENDPOINT] = endpointUrl.trim()
+            it[Keys.CUSTOM_MODEL] = modelName.trim()
+        }
+    }
+
+    /**
+     * Encrypts and stores the user-provided API key via Android Keystore.
+     * Returns false if encryption fails so the caller never falls back to plaintext storage.
+     */
+    suspend fun saveCustomApiKey(plainKey: String): Boolean {
+        val trimmed = plainKey.trim()
+        if (trimmed.isEmpty()) {
+            context.myAiDataStore.edit {
+                it.remove(Keys.CUSTOM_API_KEY_ENC)
+                it.remove(Keys.CUSTOM_API_KEY_MASK)
+            }
+            return true
+        }
+        val encrypted = SecureKeyStore.encrypt(trimmed) ?: return false
+        val masked = SecureKeyStore.maskKey(trimmed)
+        context.myAiDataStore.edit {
+            it[Keys.CUSTOM_API_KEY_ENC] = encrypted
+            it[Keys.CUSTOM_API_KEY_MASK] = masked
+        }
+        return true
+    }
+
+    suspend fun readDecryptedCustomApiKey(): String {
+        val encrypted = context.myAiDataStore.data.first()[Keys.CUSTOM_API_KEY_ENC].orEmpty()
+        return SecureKeyStore.decrypt(encrypted)
+    }
+
+    suspend fun updateOfflineForced(offline: Boolean) {
+        context.myAiDataStore.edit { it[Keys.OFFLINE_FORCED] = offline }
+    }
+
+    suspend fun updateSearchSettings(enabled: Boolean, backendUrl: String) {
+        context.myAiDataStore.edit {
+            it[Keys.SEARCH_ENABLED] = enabled
+            it[Keys.SEARCH_BACKEND_URL] = backendUrl.trim()
+        }
+    }
+
+    suspend fun updateSearchEnabled(enabled: Boolean) {
+        context.myAiDataStore.edit { it[Keys.SEARCH_ENABLED] = enabled }
+    }
+
+    suspend fun saveSearchApiKey(plainKey: String): Boolean {
+        val trimmed = plainKey.trim()
+        if (trimmed.isEmpty()) {
+            context.myAiDataStore.edit {
+                it.remove(Keys.SEARCH_API_KEY_ENC)
+                it.remove(Keys.SEARCH_API_KEY_MASK)
+            }
+            return true
+        }
+        val encrypted = SecureKeyStore.encrypt(trimmed) ?: return false
+        context.myAiDataStore.edit {
+            it[Keys.SEARCH_API_KEY_ENC] = encrypted
+            it[Keys.SEARCH_API_KEY_MASK] = SecureKeyStore.maskKey(trimmed)
+        }
+        return true
+    }
+
+    suspend fun readDecryptedSearchApiKey(): String {
+        val encrypted = context.myAiDataStore.data.first()[Keys.SEARCH_API_KEY_ENC].orEmpty()
+        return SecureKeyStore.decrypt(encrypted)
+    }
+
+    suspend fun updateVoiceSettings(
+        autoSpeak: Boolean? = null,
+        rate: Float? = null,
+        pitch: Float? = null,
+        ttsLocale: String? = null,
+        speechLocale: String? = null
+    ) {
+        context.myAiDataStore.edit { prefs ->
+            autoSpeak?.let { prefs[Keys.AUTO_SPEAK] = it }
+            rate?.let { prefs[Keys.TTS_RATE] = it.coerceIn(0.6f, 1.6f) }
+            pitch?.let { prefs[Keys.TTS_PITCH] = it.coerceIn(0.7f, 1.3f) }
+            ttsLocale?.let { prefs[Keys.TTS_LOCALE] = it }
+            speechLocale?.let { prefs[Keys.SPEECH_LOCALE] = it }
+        }
+    }
+
+    suspend fun updatePrivacySettings(
+        useMemory: Boolean? = null,
+        suggestMemory: Boolean? = null,
+        confirmActions: Boolean? = null
+    ) {
+        context.myAiDataStore.edit { prefs ->
+            useMemory?.let { prefs[Keys.USE_MEMORY] = it }
+            suggestMemory?.let { prefs[Keys.SUGGEST_MEMORY] = it }
+            confirmActions?.let { prefs[Keys.CONFIRM_ACTIONS] = it }
+        }
+    }
+
+    suspend fun updateAutonomyLevel(level: AutonomyLevel) {
+        context.myAiDataStore.edit { it[Keys.AUTONOMY_LEVEL] = level.key }
+    }
+}

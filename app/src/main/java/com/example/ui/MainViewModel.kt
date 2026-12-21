@@ -1,0 +1,929 @@
+package com.example.ui
+
+import android.app.Application
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Context
+import android.net.Uri
+import android.util.Log
+import androidx.lifecycle.AndroidViewModel
+import androidx.lifecycle.viewModelScope
+import com.example.MyAiApp
+import com.example.agent.AgentTriggerParser
+import com.example.agent.AutonomyLevel
+import com.example.agent.AutomationSuggestion
+import com.example.ai.AiRequest
+import com.example.ai.AiStreamEvent
+import com.example.ai.CustomCloudProviderEngine
+import com.example.ai.FirebaseGeminiEngine
+import com.example.ai.NetworkMonitor
+import com.example.ai.OfflineRuleBasedEngine
+import com.example.ai.SearchResult
+import com.example.ai.SecureSearchClient
+import com.example.data.local.AgentLogEntity
+import com.example.data.local.AgentStepEntity
+import com.example.data.local.AgentTaskEntity
+import com.example.data.local.ConversationEntity
+import com.example.data.local.LearningExperienceEntity
+import com.example.data.local.MemoryFactEntity
+import com.example.data.local.MessageEntity
+import com.example.data.local.ReminderEntity
+import com.example.data.local.SkillEntity
+import com.example.data.model.ActionKind
+import com.example.data.model.ChatAttachment
+import com.example.data.model.ChatJsonCodec
+import com.example.data.model.PendingAction
+import com.example.data.model.WebSearchSource
+import com.example.data.settings.AiProviderType
+import com.example.data.settings.AppLanguage
+import com.example.data.settings.AppSettings
+import com.example.data.settings.ThemeMode
+import com.example.reminders.ReminderReceiver
+import com.example.system.AttachmentReader
+import com.example.system.DeviceActions
+import com.example.voice.SpeechState
+import com.example.voice.TtsState
+import com.example.voice.VoiceManager
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.flatMapLatest
+import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+
+private const val TAG = "MainViewModel"
+
+@OptIn(ExperimentalCoroutinesApi::class)
+class MainViewModel(application: Application) : AndroidViewModel(application) {
+    private val app = application as MyAiApp
+    private val repo = app.assistantRepository
+    val settingsRepo = app.settingsRepository
+    private val scheduler = app.reminderScheduler
+    private val voiceManager = VoiceManager(application)
+    private val agentExecutor = app.taskExecutor
+    private val agentWorkScheduler = app.agentWorkScheduler
+    private val skillsManager = app.skillsManager
+    private val memoryManager = app.memoryManager
+
+    private val offlineEngine = OfflineRuleBasedEngine()
+    private val customCloudEngine = CustomCloudProviderEngine(settingsRepo)
+    private val searchClient = SecureSearchClient(settingsRepo)
+    private val geminiEngine by lazy {
+        FirebaseGeminiEngine(application) {
+            settings.value.geminiPrimaryModel
+        }
+    }
+
+    val settings: StateFlow<AppSettings> = settingsRepo.settingsFlow.stateIn(
+        scope = viewModelScope,
+        started = SharingStarted.WhileSubscribed(5_000),
+        initialValue = AppSettings()
+    )
+
+    val conversations: StateFlow<List<ConversationEntity>> = repo.conversations.stateIn(
+        scope = viewModelScope,
+        started = SharingStarted.WhileSubscribed(5_000),
+        initialValue = emptyList()
+    )
+
+    val approvedMemory: StateFlow<List<MemoryFactEntity>> = repo.approvedMemory.stateIn(
+        scope = viewModelScope,
+        started = SharingStarted.WhileSubscribed(5_000),
+        initialValue = emptyList()
+    )
+
+    val pendingMemory: StateFlow<List<MemoryFactEntity>> = repo.pendingMemory.stateIn(
+        scope = viewModelScope,
+        started = SharingStarted.WhileSubscribed(5_000),
+        initialValue = emptyList()
+    )
+
+    val reminders: StateFlow<List<ReminderEntity>> = repo.reminders.stateIn(
+        scope = viewModelScope,
+        started = SharingStarted.WhileSubscribed(5_000),
+        initialValue = emptyList()
+    )
+
+    val activeAgentTasks: StateFlow<List<AgentTaskEntity>> = agentExecutor.activeTasksFlow.stateIn(
+        scope = viewModelScope,
+        started = SharingStarted.WhileSubscribed(5_000),
+        initialValue = emptyList()
+    )
+
+    val historyAgentTasks: StateFlow<List<AgentTaskEntity>> = agentExecutor.historyTasksFlow.stateIn(
+        scope = viewModelScope,
+        started = SharingStarted.WhileSubscribed(5_000),
+        initialValue = emptyList()
+    )
+
+    val skills: StateFlow<List<SkillEntity>> = skillsManager.skillsFlow.stateIn(
+        scope = viewModelScope,
+        started = SharingStarted.WhileSubscribed(5_000),
+        initialValue = emptyList()
+    )
+
+    val learningExperiences: StateFlow<List<LearningExperienceEntity>> = memoryManager.experiencesFlow.stateIn(
+        scope = viewModelScope,
+        started = SharingStarted.WhileSubscribed(5_000),
+        initialValue = emptyList()
+    )
+
+    private val _selectedAgentTaskId = MutableStateFlow<Long?>(null)
+    val selectedAgentTaskId: StateFlow<Long?> = _selectedAgentTaskId.asStateFlow()
+
+    val selectedTaskSteps: StateFlow<List<AgentStepEntity>> = _selectedAgentTaskId
+        .flatMapLatest { id -> if (id == null) flowOf(emptyList()) else agentExecutor.observeSteps(id) }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
+
+    val selectedTaskLogs: StateFlow<List<AgentLogEntity>> = _selectedAgentTaskId
+        .flatMapLatest { id -> if (id == null) flowOf(emptyList()) else agentExecutor.observeLogs(id) }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
+
+    private val _automationSuggestions = MutableStateFlow<List<AutomationSuggestion>>(emptyList())
+    val automationSuggestions: StateFlow<List<AutomationSuggestion>> = _automationSuggestions.asStateFlow()
+
+    val ttsState: StateFlow<TtsState> = voiceManager.ttsState
+    val speechState: StateFlow<SpeechState> = voiceManager.speechState
+
+    private val _activeConversationId = MutableStateFlow<Long?>(null)
+    val activeConversationId: StateFlow<Long?> = _activeConversationId.asStateFlow()
+
+    val messages: StateFlow<List<MessageEntity>> = _activeConversationId
+        .flatMapLatest { id ->
+            if (id == null) flowOf(emptyList()) else repo.observeMessages(id)
+        }
+        .stateIn(
+            scope = viewModelScope,
+            started = SharingStarted.WhileSubscribed(5_000),
+            initialValue = emptyList()
+        )
+
+    private val _composerText = MutableStateFlow("")
+    val composerText: StateFlow<String> = _composerText.asStateFlow()
+
+    private val _stagedAttachments = MutableStateFlow<List<ChatAttachment>>(emptyList())
+    val stagedAttachments: StateFlow<List<ChatAttachment>> = _stagedAttachments.asStateFlow()
+
+    private val _isGenerating = MutableStateFlow(false)
+    val isGenerating: StateFlow<Boolean> = _isGenerating.asStateFlow()
+
+    private val _snackbarMessage = MutableStateFlow<String?>(null)
+    val snackbarMessage: StateFlow<String?> = _snackbarMessage.asStateFlow()
+
+    private val _customTestStatus = MutableStateFlow<String?>(null)
+    val customTestStatus: StateFlow<String?> = _customTestStatus.asStateFlow()
+
+    private val _isTestingCustomProvider = MutableStateFlow(false)
+    val isTestingCustomProvider: StateFlow<Boolean> = _isTestingCustomProvider.asStateFlow()
+
+    private val _isOnline = MutableStateFlow(NetworkMonitor.isOnline(application))
+    val isOnline: StateFlow<Boolean> = _isOnline.asStateFlow()
+
+    private var generationJob: Job? = null
+
+    init {
+        viewModelScope.launch {
+            skillsManager.ensureDefaultSkillsSeeded()
+            refreshAutomationSuggestions()
+        }
+        viewModelScope.launch {
+            // Select most recent conversation if one exists, otherwise keep null for clean welcome orb.
+            conversations.collect { list ->
+                if (_activeConversationId.value == null && list.isNotEmpty() && !hasUserClearedChat) {
+                    _activeConversationId.value = list.first().id
+                }
+            }
+        }
+        viewModelScope.launch {
+            historyAgentTasks.collect {
+                refreshAutomationSuggestions()
+            }
+        }
+    }
+
+    private var hasUserClearedChat = false
+
+    fun refreshConnectivity() {
+        _isOnline.value = NetworkMonitor.isOnline(app)
+    }
+
+    fun updateComposerText(value: String) {
+        _composerText.value = value
+    }
+
+    fun clearSnackbar() {
+        _snackbarMessage.value = null
+    }
+
+    fun showMessage(msg: String) {
+        _snackbarMessage.value = msg
+    }
+
+    fun startNewConversation() {
+        stopGeneration()
+        voiceManager.stopSpeaking()
+        hasUserClearedChat = true
+        _activeConversationId.value = null
+        _stagedAttachments.value = emptyList()
+        _composerText.value = ""
+    }
+
+    fun selectConversation(id: Long) {
+        stopGeneration()
+        hasUserClearedChat = false
+        _activeConversationId.value = id
+    }
+
+    fun renameConversation(id: Long, title: String) {
+        viewModelScope.launch {
+            repo.renameConversation(id, title)
+            _snackbarMessage.value = "Диалог переименован"
+        }
+    }
+
+    fun deleteConversation(id: Long) {
+        viewModelScope.launch {
+            repo.deleteConversation(id)
+            if (_activeConversationId.value == id) {
+                hasUserClearedChat = true
+                _activeConversationId.value = null
+            }
+            _snackbarMessage.value = "Диалог удалён"
+        }
+    }
+
+    fun attachFromUri(uri: Uri, forceImage: Boolean = false) {
+        viewModelScope.launch {
+            val attachment = withContext(Dispatchers.IO) {
+                AttachmentReader.readMetadata(app, uri, forceImage)
+            }
+            _stagedAttachments.value = (_stagedAttachments.value + attachment).take(5)
+        }
+    }
+
+    fun removeStagedAttachment(uriString: String) {
+        _stagedAttachments.value = _stagedAttachments.value.filterNot { it.uriString == uriString }
+    }
+
+    fun sendMessage(overridePrompt: String? = null, forceOfflineOnce: Boolean = false) {
+        val text = (overridePrompt ?: _composerText.value).trim()
+        val attachments = if (overridePrompt == null) _stagedAttachments.value else emptyList()
+        if (text.isBlank() && attachments.isEmpty()) return
+        if (_isGenerating.value) return
+
+        val effectivePrompt = text.ifBlank { "Проанализируй прикреплённые вложения." }
+        if (overridePrompt == null) {
+            _composerText.value = ""
+            _stagedAttachments.value = emptyList()
+        }
+
+        // Route explicit autonomous task triggers ("My AI, выполни эту задачу: ...") to the Agent!
+        val agentGoal = if (overridePrompt == null && attachments.isEmpty()) {
+            AgentTriggerParser.extractGoalOrNull(effectivePrompt)
+        } else null
+        if (agentGoal != null) {
+            viewModelScope.launch {
+                val convId = _activeConversationId.value ?: run {
+                    val newId = repo.createConversation(agentGoal.take(40))
+                    hasUserClearedChat = false
+                    _activeConversationId.value = newId
+                    newId
+                }
+                repo.insertMessage(convId, "user", effectivePrompt)
+                val level = settings.value.defaultAutonomyLevel
+                val taskId = agentExecutor.createTask(agentGoal, level)
+                _selectedAgentTaskId.value = taskId
+                agentWorkScheduler.enqueueTaskNow(taskId)
+                repo.insertMessage(
+                    conversationId = convId,
+                    role = "assistant",
+                    content = "Принял автономную задачу: **«$agentGoal»**.\n\nРежим: **${level.titleRu}**. Планирование и выполнение запущены в фоне через WorkManager — следить за этапами, журналом и подтверждать чувствительные действия можно во вкладке **«Агент»**.",
+                    providerLabel = "Агент My AI · Задача #$taskId"
+                )
+            }
+            return
+        }
+
+        generationJob?.cancel()
+        generationJob = viewModelScope.launch {
+            _isGenerating.value = true
+            try {
+                refreshConnectivity()
+                val currentSettings = settingsRepo.getSnapshot()
+                val convId = _activeConversationId.value ?: run {
+                    val title = effectivePrompt.take(42).let {
+                        if (effectivePrompt.length > 42) "$it…" else it
+                    }
+                    val newId = repo.createConversation(title)
+                    hasUserClearedChat = false
+                    _activeConversationId.value = newId
+                    newId
+                }
+
+                val historyBefore = repo.getMessagesOnce(convId)
+                repo.insertMessage(
+                    conversationId = convId,
+                    role = "user",
+                    content = effectivePrompt,
+                    attachments = attachments
+                )
+
+                val assistantMsgId = repo.insertMessage(
+                    conversationId = convId,
+                    role = "assistant",
+                    content = "",
+                    providerLabel = "Подготовка…"
+                )
+
+                // Optional secure web search backend step
+                var searchSources: List<WebSearchSource> = emptyList()
+                val shouldOffline = forceOfflineOnce ||
+                    currentSettings.offlineModeForced ||
+                    currentSettings.providerType == AiProviderType.OFFLINE_LOCAL ||
+                    !_isOnline.value
+
+                if (!shouldOffline && currentSettings.searchEnabled) {
+                    repo.updateMessageContent(assistantMsgId, "Выполняю веб-поиск через защищённый бэкенд…", false, "Веб-поиск")
+                    when (val result = searchClient.search(effectivePrompt, currentSettings.language.code)) {
+                        is SearchResult.Success -> {
+                            searchSources = result.sources
+                            repo.updateMessageSources(assistantMsgId, searchSources)
+                        }
+                        is SearchResult.NotConfigured -> {
+                            _snackbarMessage.value = result.message
+                        }
+                        is SearchResult.Error -> {
+                            _snackbarMessage.value = result.message
+                        }
+                    }
+                }
+
+                val activeMemory = if (currentSettings.useMemoryInPrompts) {
+                    repo.getActiveMemoryFactsOnce()
+                } else emptyList()
+                val activeReminders = repo.getActiveRemindersOnce()
+
+                val aiRequest = AiRequest(
+                    userPrompt = effectivePrompt,
+                    history = historyBefore,
+                    attachments = attachments,
+                    memoryFacts = activeMemory,
+                    searchSources = searchSources,
+                    systemLanguageCode = currentSettings.language.code,
+                    activeReminders = activeReminders
+                )
+
+                val engine = when {
+                    shouldOffline -> offlineEngine
+                    currentSettings.providerType == AiProviderType.CUSTOM_OPENAI_COMPATIBLE -> customCloudEngine
+                    else -> geminiEngine
+                }
+
+                if (!forceOfflineOnce && !currentSettings.offlineModeForced &&
+                    currentSettings.providerType != AiProviderType.OFFLINE_LOCAL && !_isOnline.value
+                ) {
+                    _snackbarMessage.value = "Нет интернета — ответ сформирован в офлайн-режиме"
+                }
+
+                var finalReply = ""
+                engine.streamReply(aiRequest).collect { event ->
+                    when (event) {
+                        is AiStreamEvent.Delta -> {
+                            repo.updateMessageContent(
+                                messageId = assistantMsgId,
+                                content = event.text,
+                                isError = false,
+                                providerLabel = event.providerLabel
+                            )
+                        }
+                        is AiStreamEvent.Complete -> {
+                            finalReply = event.fullText
+                            repo.updateMessageContent(
+                                messageId = assistantMsgId,
+                                content = event.fullText,
+                                isError = false,
+                                providerLabel = event.providerLabel
+                            )
+                            if (event.proposedAction != null) {
+                                repo.updateMessagePendingAction(assistantMsgId, event.proposedAction)
+                            }
+                        }
+                        is AiStreamEvent.Error -> {
+                            repo.updateMessageContent(
+                                messageId = assistantMsgId,
+                                content = event.message,
+                                isError = true,
+                                providerLabel = engine.label
+                            )
+                        }
+                    }
+                }
+
+                if (finalReply.isNotBlank() && currentSettings.autoSpeakReplies) {
+                    voiceManager.speak(
+                        text = finalReply,
+                        messageId = assistantMsgId,
+                        localeTag = currentSettings.ttsLocaleTag,
+                        rate = currentSettings.ttsRate,
+                        pitch = currentSettings.ttsPitch
+                    )
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.e(TAG, "Unexpected chat send error", e)
+                _snackbarMessage.value = "Ошибка отправки: ${e.localizedMessage ?: "неизвестно"}"
+            } finally {
+                _isGenerating.value = false
+            }
+        }
+    }
+
+    fun stopGeneration() {
+        generationJob?.cancel()
+        generationJob = null
+        _isGenerating.value = false
+    }
+
+    fun retryFromErrorMessage(errorMsg: MessageEntity) {
+        val convId = errorMsg.conversationId
+        viewModelScope.launch {
+            val all = repo.getMessagesOnce(convId)
+            val idx = all.indexOfFirst { it.id == errorMsg.id }
+            val previousUser = if (idx > 0) all.take(idx).lastOrNull { it.role == "user" } else null
+            repo.deleteMessage(errorMsg.id)
+            if (previousUser != null) {
+                sendMessage(overridePrompt = previousUser.content)
+            }
+        }
+    }
+
+    fun confirmPendingAction(message: MessageEntity, action: PendingAction) {
+        viewModelScope.launch {
+            when (action.kind) {
+                ActionKind.CREATE_REMINDER -> {
+                    val trigger = action.triggerAtMillis ?: (System.currentTimeMillis() + 3_600_000L)
+                    val id = repo.insertReminder(
+                        ReminderEntity(
+                            title = action.payload.ifBlank { action.title },
+                            notes = "Создано из чата My AI",
+                            triggerAtMillis = trigger
+                        )
+                    )
+                    val reminder = repo.getReminderById(id)
+                    if (reminder != null) {
+                        val scheduled = scheduler.schedule(reminder)
+                        repo.setReminderScheduled(id, scheduled)
+                    }
+                    _snackbarMessage.value = "Напоминание «${action.title}» сохранено"
+                }
+                ActionKind.OPEN_APP -> {
+                    val res = DeviceActions.launchApp(app, action.payload)
+                    _snackbarMessage.value = res.exceptionOrNull()?.localizedMessage
+                        ?: "Открываю «${action.title}»"
+                }
+                ActionKind.OPEN_SETTING -> {
+                    val res = DeviceActions.launchSetting(app, action.payload)
+                    _snackbarMessage.value = res.exceptionOrNull()?.localizedMessage
+                        ?: "Открываю «${action.title}»"
+                }
+                ActionKind.PROPOSE_MEMORY -> {
+                    repo.addMemoryFact(
+                        content = action.payload,
+                        category = "personal",
+                        approved = true,
+                        sourceMessageId = message.id
+                    )
+                    _snackbarMessage.value = "Факт сохранён в долгосрочную память"
+                }
+            }
+            repo.updateMessagePendingAction(message.id, action.copy(status = "confirmed"))
+        }
+    }
+
+    fun cancelPendingAction(message: MessageEntity, action: PendingAction) {
+        viewModelScope.launch {
+            repo.updateMessagePendingAction(message.id, action.copy(status = "cancelled"))
+            _snackbarMessage.value = "Действие отменено"
+        }
+    }
+
+    fun proposeMemoryFromMessage(message: MessageEntity) {
+        viewModelScope.launch {
+            val snippet = message.content.trim().take(240)
+            if (snippet.isBlank()) return@launch
+            repo.addMemoryFact(
+                content = snippet,
+                category = "other",
+                approved = false,
+                sourceMessageId = message.id
+            )
+            _snackbarMessage.value = "Предложено сохранить в память — подтвердите во вкладке «Память»"
+        }
+    }
+
+    // Memory CRUD
+    fun addMemoryFact(content: String, category: String) {
+        if (content.isBlank()) return
+        viewModelScope.launch {
+            repo.addMemoryFact(content, category, approved = true)
+            _snackbarMessage.value = "Добавлено в память"
+        }
+    }
+
+    fun approveMemoryFact(id: Long) {
+        viewModelScope.launch {
+            repo.approveMemoryFact(id)
+            _snackbarMessage.value = "Факт одобрен"
+        }
+    }
+
+    fun updateMemoryFact(fact: MemoryFactEntity) {
+        viewModelScope.launch {
+            repo.updateMemoryFact(fact)
+            _snackbarMessage.value = "Факт обновлён"
+        }
+    }
+
+    fun setMemoryEnabled(id: Long, enabled: Boolean) {
+        viewModelScope.launch { repo.setMemoryEnabled(id, enabled) }
+    }
+
+    fun deleteMemoryFact(id: Long) {
+        viewModelScope.launch {
+            repo.deleteMemoryFact(id)
+            _snackbarMessage.value = "Удалено из памяти"
+        }
+    }
+
+    // Reminders CRUD
+    fun createReminder(title: String, notes: String, triggerAtMillis: Long, repeatDaily: Boolean) {
+        if (title.isBlank()) return
+        viewModelScope.launch {
+            val id = repo.insertReminder(
+                ReminderEntity(
+                    title = title.trim(),
+                    notes = notes.trim(),
+                    triggerAtMillis = triggerAtMillis,
+                    repeatDaily = repeatDaily
+                )
+            )
+            val entity = repo.getReminderById(id)
+            val scheduled = if (entity != null) scheduler.schedule(entity) else false
+            repo.setReminderScheduled(id, scheduled)
+            _snackbarMessage.value = if (scheduled) "Напоминание запланировано" else "Напоминание сохранено (время уже прошло)"
+        }
+    }
+
+    fun updateReminder(reminder: ReminderEntity) {
+        viewModelScope.launch {
+            scheduler.cancel(reminder.id)
+            val scheduled = if (!reminder.isDone) scheduler.schedule(reminder) else false
+            repo.updateReminder(reminder.copy(isAlarmScheduled = scheduled))
+            _snackbarMessage.value = "Напоминание обновлено"
+        }
+    }
+
+    fun toggleReminderDone(reminder: ReminderEntity) {
+        viewModelScope.launch {
+            val nextDone = !reminder.isDone
+            if (nextDone) {
+                scheduler.cancel(reminder.id)
+                repo.updateReminder(reminder.copy(isDone = true, isAlarmScheduled = false))
+            } else {
+                val scheduled = scheduler.schedule(reminder)
+                repo.updateReminder(reminder.copy(isDone = false, isAlarmScheduled = scheduled))
+            }
+        }
+    }
+
+    fun deleteReminder(reminder: ReminderEntity) {
+        viewModelScope.launch {
+            scheduler.cancel(reminder.id)
+            repo.deleteReminder(reminder.id)
+            _snackbarMessage.value = "Напоминание удалено"
+        }
+    }
+
+    fun sendTestNotification(): Boolean {
+        val sent = ReminderReceiver.showNotification(
+            app,
+            99991,
+            "Тестовое уведомление My AI",
+            "Уведомления работают корректно."
+        )
+        _snackbarMessage.value = if (sent) "Тестовое уведомление отправлено" else "Нет разрешения POST_NOTIFICATIONS"
+        return sent
+    }
+
+    fun canScheduleExactAlarms(): Boolean = scheduler.canScheduleExactAlarms()
+
+    // Voice & Clipboard
+    fun toggleSpeakMessage(messageId: Long, text: String) {
+        val current = ttsState.value
+        if (current.isSpeaking && current.activeMessageId == messageId) {
+            voiceManager.stopSpeaking()
+        } else {
+            val s = settings.value
+            voiceManager.speak(text, messageId, s.ttsLocaleTag, s.ttsRate, s.ttsPitch)
+        }
+    }
+
+    fun testVoicePlayback() {
+        val s = settings.value
+        val sample = if (s.ttsLocaleTag.startsWith("en")) {
+            "Hello! My AI voice output is ready."
+        } else {
+            "Привет! Голосовой синтез My AI работает отлично."
+        }
+        voiceManager.speak(sample, -1L, s.ttsLocaleTag, s.ttsRate, s.ttsPitch)
+    }
+
+    fun stopSpeaking() = voiceManager.stopSpeaking()
+
+    fun startSpeechInput() {
+        val locale = settings.value.speechLocaleTag
+        voiceManager.startListening(locale) { recognized ->
+            val current = _composerText.value
+            _composerText.value = if (current.isBlank()) recognized else "$current $recognized"
+        }
+    }
+
+    fun stopSpeechInput() = voiceManager.stopListening()
+
+    fun clearSpeechError() = voiceManager.clearSpeechError()
+
+    fun copyToClipboard(text: String) {
+        val cm = app.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager ?: return
+        cm.setPrimaryClip(ClipData.newPlainText("My AI", text))
+        _snackbarMessage.value = "Скопировано в буфер обмена"
+    }
+
+    // Settings updates
+    fun setLanguage(lang: AppLanguage) = viewModelScope.launch { settingsRepo.updateLanguage(lang) }
+    fun setThemeMode(mode: ThemeMode) = viewModelScope.launch { settingsRepo.updateThemeMode(mode) }
+    fun setProviderType(type: AiProviderType) = viewModelScope.launch { settingsRepo.updateProviderType(type) }
+    fun setGeminiModel(model: String) = viewModelScope.launch { settingsRepo.updateGeminiModel(model) }
+    fun setOfflineForced(offline: Boolean) = viewModelScope.launch { settingsRepo.updateOfflineForced(offline) }
+    fun setSearchEnabled(enabled: Boolean) = viewModelScope.launch { settingsRepo.updateSearchEnabled(enabled) }
+
+    fun saveCustomProvider(endpoint: String, model: String, newApiKey: String?) {
+        viewModelScope.launch {
+            settingsRepo.updateCustomProvider(endpoint, model)
+            if (newApiKey != null) {
+                val ok = settingsRepo.saveCustomApiKey(newApiKey)
+                if (!ok) {
+                    _snackbarMessage.value = "Не удалось зашифровать ключ через Android Keystore"
+                    return@launch
+                }
+            }
+            _snackbarMessage.value = "Настройки облачного провайдера сохранены"
+        }
+    }
+
+    fun testCustomProviderConnection(endpoint: String, model: String, typedKey: String) {
+        viewModelScope.launch {
+            _isTestingCustomProvider.value = true
+            _customTestStatus.value = null
+            val keyToUse = typedKey.ifBlank { settingsRepo.readDecryptedCustomApiKey() }
+            val result = customCloudEngine.testConnection(endpoint, model, keyToUse)
+            _customTestStatus.value = result.fold(
+                onSuccess = { it },
+                onFailure = { "Ошибка: ${it.localizedMessage ?: "не удалось подключиться"}" }
+            )
+            _isTestingCustomProvider.value = false
+        }
+    }
+
+    fun saveSearchSettings(enabled: Boolean, backendUrl: String, newBearerToken: String?) {
+        viewModelScope.launch {
+            settingsRepo.updateSearchSettings(enabled, backendUrl)
+            if (newBearerToken != null) {
+                val ok = settingsRepo.saveSearchApiKey(newBearerToken)
+                if (!ok) {
+                    _snackbarMessage.value = "Не удалось зашифровать токен поиска через Android Keystore"
+                    return@launch
+                }
+            }
+            _snackbarMessage.value = "Настройки веб-поиска сохранены"
+        }
+    }
+
+    fun updateVoice(
+        autoSpeak: Boolean? = null,
+        rate: Float? = null,
+        pitch: Float? = null,
+        ttsLocale: String? = null,
+        speechLocale: String? = null
+    ) = viewModelScope.launch {
+        settingsRepo.updateVoiceSettings(autoSpeak, rate, pitch, ttsLocale, speechLocale)
+    }
+
+    fun updatePrivacy(
+        useMemory: Boolean? = null,
+        suggestMemory: Boolean? = null,
+        confirmActions: Boolean? = null
+    ) = viewModelScope.launch {
+        settingsRepo.updatePrivacySettings(useMemory, suggestMemory, confirmActions)
+    }
+
+    fun clearAllChats() = viewModelScope.launch {
+        repo.clearAllConversations()
+        hasUserClearedChat = true
+        _activeConversationId.value = null
+        _snackbarMessage.value = "История всех диалогов очищена"
+    }
+
+    fun clearAllMemory() = viewModelScope.launch {
+        repo.clearAllMemory()
+        _snackbarMessage.value = "Долгосрочная память очищена"
+    }
+
+    fun exportAllDataToUri(uri: Uri) = viewModelScope.launch {
+        val result = withContext(Dispatchers.IO) {
+            runCatching {
+                val json = repo.exportDataAsJson()
+                app.contentResolver.openOutputStream(uri)?.use { stream ->
+                    stream.write(json.toByteArray(Charsets.UTF_8))
+                } ?: error("Не удалось открыть файл для записи")
+            }
+        }
+        _snackbarMessage.value = if (result.isSuccess) {
+            "Данные экспортированы в JSON"
+        } else {
+            "Ошибка экспорта: ${result.exceptionOrNull()?.localizedMessage}"
+        }
+    }
+
+    fun openExternalUrl(url: String) {
+        val res = DeviceActions.openExternalUrl(app, url)
+        if (res.isFailure) {
+            _snackbarMessage.value = "Не удалось открыть ссылку"
+        }
+    }
+
+    fun launchAppIntent(key: String, title: String) {
+        val res = DeviceActions.launchApp(app, key)
+        _snackbarMessage.value = res.exceptionOrNull()?.localizedMessage ?: "Открываю «$title»"
+    }
+
+    fun launchSettingIntent(key: String, title: String) {
+        val res = DeviceActions.launchSetting(app, key)
+        _snackbarMessage.value = res.exceptionOrNull()?.localizedMessage ?: "Открываю «$title»"
+    }
+
+    override fun onCleared() {
+        super.onCleared()
+        stopGeneration()
+        voiceManager.release()
+    }
+
+    fun activeProviderBadge(settings: AppSettings, online: Boolean): String = when {
+        settings.offlineModeForced || settings.providerType == AiProviderType.OFFLINE_LOCAL -> "Офлайн"
+        !online -> "Нет сети · Офлайн"
+        settings.providerType == AiProviderType.CUSTOM_OPENAI_COMPATIBLE ->
+            if (settings.customModelName.isNotBlank()) "API · ${settings.customModelName}" else "Свой API"
+        else -> "Gemini"
+    }
+
+    fun decodeAttachments(msg: MessageEntity): List<ChatAttachment> =
+        ChatJsonCodec.decodeAttachments(msg.attachmentsJson)
+
+    fun decodeSources(msg: MessageEntity): List<WebSearchSource> =
+        ChatJsonCodec.decodeSources(msg.sourcesJson)
+
+    fun decodeAction(msg: MessageEntity): PendingAction? =
+        ChatJsonCodec.decodePendingAction(msg.pendingActionJson)
+
+    // --- Autonomous Agent, Skills & Self-Learning ---
+    fun setDefaultAutonomyLevel(level: AutonomyLevel) = viewModelScope.launch {
+        settingsRepo.updateAutonomyLevel(level)
+        _snackbarMessage.value = "Режим автономности: ${level.titleRu}"
+    }
+
+    fun selectAgentTask(taskId: Long?) {
+        _selectedAgentTaskId.value = taskId
+    }
+
+    fun launchAgentTask(
+        goal: String,
+        autonomyOverride: AutonomyLevel? = null,
+        isScheduled: Boolean = false,
+        intervalHours: Int = 24
+    ) {
+        val cleanGoal = goal.trim()
+        if (cleanGoal.isBlank()) return
+        viewModelScope.launch {
+            val level = autonomyOverride ?: settings.value.defaultAutonomyLevel
+            val taskId = agentExecutor.createTask(cleanGoal, level, isScheduled, intervalHours)
+            _selectedAgentTaskId.value = taskId
+            if (isScheduled) {
+                agentWorkScheduler.scheduleRecurringTask(taskId, intervalHours)
+                _snackbarMessage.value = "Задача поставлена на автозапуск (каждые $intervalHours ч.)"
+            } else {
+                _snackbarMessage.value = "Агент принял задачу — выполнение запущено в фоне"
+            }
+            agentWorkScheduler.enqueueTaskNow(taskId)
+        }
+    }
+
+    fun approveAgentStep(taskId: Long, stepId: Long) = viewModelScope.launch {
+        agentExecutor.approveAwaitingStep(taskId, stepId)
+        agentWorkScheduler.enqueueTaskNow(taskId)
+    }
+
+    fun skipAgentStep(taskId: Long, stepId: Long) = viewModelScope.launch {
+        agentExecutor.skipAwaitingStep(taskId, stepId)
+        agentWorkScheduler.enqueueTaskNow(taskId)
+    }
+
+    fun pauseAgentTask(taskId: Long) = viewModelScope.launch {
+        agentExecutor.pauseTask(taskId)
+        agentWorkScheduler.cancelTaskWork(taskId)
+        _snackbarMessage.value = "Задача поставлена на паузу"
+    }
+
+    fun resumeAgentTask(taskId: Long) = viewModelScope.launch {
+        agentExecutor.resumeTask(taskId)
+        agentWorkScheduler.enqueueTaskNow(taskId)
+        _snackbarMessage.value = "Задача возобновлена"
+    }
+
+    fun cancelAgentTask(taskId: Long) = viewModelScope.launch {
+        agentExecutor.cancelTask(taskId)
+        agentWorkScheduler.cancelTaskWork(taskId)
+        agentWorkScheduler.cancelRecurringTask(taskId)
+        _snackbarMessage.value = "Задача отменена"
+    }
+
+    fun deleteAgentTask(taskId: Long) = viewModelScope.launch {
+        agentWorkScheduler.cancelTaskWork(taskId)
+        agentWorkScheduler.cancelRecurringTask(taskId)
+        agentExecutor.deleteTask(taskId)
+        if (_selectedAgentTaskId.value == taskId) _selectedAgentTaskId.value = null
+    }
+
+    fun recordTaskFeedback(task: AgentTaskEntity, feedback: String, newInstruction: String) = viewModelScope.launch {
+        if (newInstruction.isBlank()) return@launch
+        memoryManager.recordUserCorrection(task, feedback, newInstruction)
+        _snackbarMessage.value = "Исправление сохранено в опыт агента"
+    }
+
+    fun saveTaskAsSkill(task: AgentTaskEntity, customName: String) = viewModelScope.launch {
+        val steps = app.database.agentStepDao().getForTaskOnce(task.id)
+        if (steps.isEmpty()) {
+            _snackbarMessage.value = "Нет этапов для создания навыка"
+            return@launch
+        }
+        skillsManager.createSkillFromCompletedTask(task, steps, customName.trim().ifBlank { null })
+        _snackbarMessage.value = "Новый навык сохранён в библиотеку"
+    }
+
+    fun createUserSkill(
+        name: String,
+        description: String,
+        instruction: String,
+        permissions: String,
+        inputDesc: String,
+        outputDesc: String,
+        validationRule: String
+    ) = viewModelScope.launch {
+        skillsManager.createUserSkill(name, description, instruction, permissions, inputDesc, outputDesc, validationRule)
+        _snackbarMessage.value = "Навык «$name» создан"
+    }
+
+    fun updateSkill(skill: SkillEntity) = viewModelScope.launch {
+        skillsManager.updateSkill(skill)
+        _snackbarMessage.value = "Навык обновлён"
+    }
+
+    fun toggleSkillEnabled(id: Long, enabled: Boolean) = viewModelScope.launch {
+        skillsManager.toggleSkill(id, enabled)
+    }
+
+    fun deleteSkill(id: Long) = viewModelScope.launch {
+        skillsManager.deleteSkill(id)
+        _snackbarMessage.value = "Навык удалён"
+    }
+
+    fun updateExperience(exp: LearningExperienceEntity) = viewModelScope.launch {
+        memoryManager.updateExperience(exp)
+        _snackbarMessage.value = "Запись опыта обновлена"
+    }
+
+    fun deleteExperience(id: Long) = viewModelScope.launch {
+        memoryManager.deleteExperience(id)
+        _snackbarMessage.value = "Запись опыта удалена"
+    }
+
+    fun refreshAutomationSuggestions() = viewModelScope.launch {
+        _automationSuggestions.value = memoryManager.detectRecurringTasks()
+    }
+}

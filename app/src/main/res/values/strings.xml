@@ -1,0 +1,37 @@
+<resources>
+    <string name="app_name">My AI</string>
+    <string name="notification_channel_reminders_name">Напоминания My AI</string>
+    <string name="notification_channel_reminders_desc">Уведомления о запланированных задачах и напоминаниях</string>
+    <string name="reminder_notification_default_title">Напоминание My AI</string>
+    <string name="reminder_notification_open_action">Открыть</string>
+
+    <!-- Navigation -->
+    <string name="nav_chat">Чат</string>
+    <string name="nav_agent">Агент</string>
+    <string name="nav_memory">Память</string>
+    <string name="nav_reminders">Задачи</string>
+    <string name="nav_settings">Опции</string>
+
+    <!-- Accessibility descriptions -->
+    <string name="cd_open_history">Открыть историю диалогов</string>
+    <string name="cd_new_chat">Новый диалог</string>
+    <string name="cd_stop_tts">Остановить озвучку</string>
+    <string name="cd_speak_message">Озвучить сообщение</string>
+    <string name="cd_copy_message">Копировать сообщение</string>
+    <string name="cd_save_memory">Сохранить в память</string>
+    <string name="cd_retry_message">Повторить запрос</string>
+    <string name="cd_attach_file">Прикрепить фото или файл</string>
+    <string name="cd_voice_input">Голосовой ввод</string>
+    <string name="cd_stop_listening">Остановить запись голоса</string>
+    <string name="cd_send_message">Отправить сообщение</string>
+    <string name="cd_stop_generation">Остановить генерацию</string>
+    <string name="cd_remove_attachment">Убрать вложение</string>
+    <string name="cd_add_reminder">Создать напоминание</string>
+    <string name="cd_add_memory">Добавить факт в память</string>
+    <string name="cd_delete">Удалить</string>
+    <string name="cd_edit">Изменить</string>
+    <string name="cd_close">Закрыть</string>
+    <string name="cd_ai_orb">Сфера ассистента My AI</string>
+    <string name="cd_memory_banner">Нейронная сеть памяти My AI</string>
+    <string name="cd_launcher_back">Назад</string>
+</resources>

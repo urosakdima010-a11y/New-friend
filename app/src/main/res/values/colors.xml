@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="myai_obsidian">#FF070B14</color>
+    <color name="myai_blue">#FF4C8DFF</color>
+    <color name="myai_turquoise">#FF2CE0D2</color>
+    <color name="myai_purple">#FF9D74FF</color>
+    <color name="black">#FF000000</color>
+    <color name="white">#FFFFFFFF</color>
+</resources>
