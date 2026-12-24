@@ -59,6 +59,7 @@ import com.example.ui.MainViewModel
 import com.example.ui.screens.AgentScreen
 import com.example.ui.screens.ChatScreen
 import com.example.ui.screens.CommandCenterScreen
+import com.example.ui.screens.JournalScreen
 import com.example.ui.screens.MemoryScreen
 import com.example.ui.screens.RemindersScreen
 import com.example.ui.screens.SettingsScreen
@@ -70,6 +71,7 @@ const val ROUTE_AGENT = "agent"
 const val ROUTE_MEMORY = "memory"
 const val ROUTE_REMINDERS = "reminders"
 const val ROUTE_SETTINGS = "settings"
+const val ROUTE_JOURNAL = "journal"
 
 private data class NavTab(
     val route: String,
@@ -265,8 +267,12 @@ private fun MyAiRootShell(
                             onOpenAgents = { navigateToTab(ROUTE_AGENT) },
                             onOpenMemory = { navigateToTab(ROUTE_MEMORY) },
                             onOpenTasks = { navigateToTab(ROUTE_REMINDERS) },
-                            onOpenSettings = { navigateToTab(ROUTE_SETTINGS) }
+                            onOpenSettings = { navigateToTab(ROUTE_SETTINGS) },
+                            onOpenJournal = { navController.navigate(ROUTE_JOURNAL) }
                         )
+                    }
+                    composable(ROUTE_JOURNAL) {
+                        JournalScreen(viewModel = viewModel, onBack = { navController.popBackStack() })
                     }
                     composable(ROUTE_CHAT) {
                         ChatScreen(

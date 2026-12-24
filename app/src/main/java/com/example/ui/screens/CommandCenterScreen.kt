@@ -89,7 +89,8 @@ fun CommandCenterScreen(
     onOpenAgents: () -> Unit,
     onOpenMemory: () -> Unit,
     onOpenTasks: () -> Unit,
-    onOpenSettings: () -> Unit
+    onOpenSettings: () -> Unit,
+    onOpenJournal: () -> Unit
 ) {
     val context = LocalContext.current
     val settings by viewModel.settings.collectAsStateWithLifecycle()
@@ -330,7 +331,7 @@ fun CommandCenterScreen(
         }
 
         // Последние действия
-        CcCard(title = "Последние действия", icon = Icons.Filled.History, onClick = onOpenAgents) {
+        CcCard(title = "Последние действия", icon = Icons.Filled.History, onClick = onOpenJournal) {
             if (recentLogs.isEmpty()) {
                 Text(
                     "Пока пусто: здесь появятся шаги агентов.",
@@ -356,6 +357,9 @@ fun CommandCenterScreen(
                     }
                 }
             }
+            TextButton(onClick = onOpenJournal, modifier = Modifier.testTag("cc_open_journal")) {
+                Text("Весь журнал действий")
+            }
         }
 
         // Быстрый доступ
@@ -368,6 +372,7 @@ fun CommandCenterScreen(
                 QuickModule("Агенты", Icons.Filled.RocketLaunch, "cc_module_agents", onOpenAgents)
                 QuickModule("Память", Icons.Filled.Psychology, "cc_module_memory", onOpenMemory)
                 QuickModule("Задачи", Icons.Filled.NotificationsActive, "cc_module_tasks", onOpenTasks)
+                QuickModule("Журнал", Icons.Filled.History, "cc_module_journal", onOpenJournal)
                 QuickModule("Настройки", Icons.Filled.Settings, "cc_module_settings", onOpenSettings)
             }
         }

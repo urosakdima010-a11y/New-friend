@@ -65,6 +65,7 @@ import kotlinx.coroutines.withContext
 
 private const val TAG = "MainViewModel"
 private const val RECENT_LOG_LIMIT = 8
+private const val JOURNAL_LOG_LIMIT = 200
 
 @OptIn(ExperimentalCoroutinesApi::class)
 class MainViewModel(application: Application) : AndroidViewModel(application) {
@@ -168,6 +169,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     val recentAgentLogs: StateFlow<List<AgentLogEntity>> = app.database.agentLogDao()
         .observeRecent(RECENT_LOG_LIMIT)
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
+
+    val journalLogs: StateFlow<List<AgentLogEntity>> = app.database.agentLogDao()
+        .observeRecent(JOURNAL_LOG_LIMIT)
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
 
     private val _deviceSnapshot = MutableStateFlow(DeviceSnapshot())

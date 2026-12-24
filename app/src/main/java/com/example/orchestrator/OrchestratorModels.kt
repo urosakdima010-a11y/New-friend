@@ -10,18 +10,25 @@ import com.example.data.settings.AiProviderType
  */
 enum class AgentRole(val key: String, val titleRu: String, val shortLabel: String) {
     ORCHESTRATOR("orchestrator", "Центральный координатор", "Мозг"),
+    // Ключи (key) хранятся в базе, поэтому у старых ролей они не меняются.
+    // Названия соответствуют команде из ТЗ My AI 2.0.
     MEMORY("memory", "Memory Agent", "Память"),
-    PLANNING("planning", "Planning Agent", "План"),
-    RESEARCH("research", "Research Agent", "Поиск"),
-    CODING("coding", "Coding Agent", "Код"),
-    SECURITY("security", "Security Agent", "Защита"),
+    PLANNING("planning", "Analyst", "Анализ"),
+    RESEARCH("research", "Researcher", "Поиск"),
+    CODING("coding", "Developer", "Код"),
+    CREATIVE("creative", "Creative", "Идеи"),
+    SECURITY("security", "Security Auditor", "Защита"),
     ANDROID("android", "Android Agent", "Телефон"),
+    PROJECT_MANAGER("project_manager", "Project Manager", "Проект"),
     LEARNING("learning", "Learning Agent", "Опыт");
 
     companion object {
         val SPECIALISTS: List<AgentRole> = listOf(
-            MEMORY, PLANNING, RESEARCH, CODING, SECURITY, ANDROID, LEARNING
+            MEMORY, PLANNING, RESEARCH, CODING, CREATIVE, SECURITY, ANDROID, PROJECT_MANAGER, LEARNING
         )
+
+        /** Роли, которые запускаются после основного цикла и самопроверки, по порядку. */
+        val FINALIZERS: List<AgentRole> = listOf(PROJECT_MANAGER, LEARNING)
 
         fun fromKey(key: String): AgentRole =
             entries.firstOrNull { it.key.equals(key, ignoreCase = true) } ?: ORCHESTRATOR
@@ -33,6 +40,7 @@ enum class TaskCategory(val key: String, val titleRu: String) {
     PLANNING("planning", "Планирование"),
     RESEARCH("research", "Поиск и анализ"),
     CODING("coding", "Код и вычисления"),
+    CREATIVE("creative", "Идеи и творчество"),
     DEVICE_ACTION("device_action", "Действие Android"),
     MEMORY("memory", "Работа с памятью"),
     MULTI_AGENT_COMPLEX("multi_agent", "Сложная мультиагентная задача")
