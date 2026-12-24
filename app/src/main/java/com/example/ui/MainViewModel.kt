@@ -44,6 +44,8 @@ import com.example.data.settings.ThemeMode
 import com.example.reminders.ReminderReceiver
 import com.example.system.AttachmentReader
 import com.example.system.DeviceActions
+import com.example.system.DeviceMonitor
+import com.example.system.DeviceSnapshot
 import com.example.voice.SpeechState
 import com.example.voice.TtsState
 import com.example.voice.VoiceManager
@@ -62,6 +64,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 private const val TAG = "MainViewModel"
+private const val RECENT_LOG_LIMIT = 8
 
 @OptIn(ExperimentalCoroutinesApi::class)
 class MainViewModel(application: Application) : AndroidViewModel(application) {
@@ -162,6 +165,13 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     val resourceSnapshot: StateFlow<ResourceSnapshot> = resourceManager
         .observeTodaySnapshot(settingsRepo.settingsFlow)
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), ResourceSnapshot())
+
+    val recentAgentLogs: StateFlow<List<AgentLogEntity>> = app.database.agentLogDao()
+        .observeRecent(RECENT_LOG_LIMIT)
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
+
+    private val _deviceSnapshot = MutableStateFlow(DeviceSnapshot())
+    val deviceSnapshot: StateFlow<DeviceSnapshot> = _deviceSnapshot.asStateFlow()
 
     private val _automationSuggestions = MutableStateFlow<List<AutomationSuggestion>>(emptyList())
     val automationSuggestions: StateFlow<List<AutomationSuggestion>> = _automationSuggestions.asStateFlow()
@@ -827,6 +837,28 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     fun setDefaultAutonomyLevel(level: AutonomyLevel) = viewModelScope.launch {
         settingsRepo.updateAutonomyLevel(level)
         _snackbarMessage.value = "Режим автономности: ${level.titleRu}"
+    }
+
+    // --- Command Center ---
+    fun refreshDeviceSnapshot() {
+        viewModelScope.launch(Dispatchers.IO) {
+            _deviceSnapshot.value = DeviceMonitor.snapshot(app)
+        }
+    }
+
+    /** Останавливает все активные задачи агентов и их фоновые запуски. */
+    fun stopAllAgentTasks() = viewModelScope.launch {
+        val active = activeAgentTasks.value
+        if (active.isEmpty()) {
+            _snackbarMessage.value = "Активных задач нет"
+            return@launch
+        }
+        active.forEach { task ->
+            agentExecutor.cancelTask(task.id)
+            agentWorkScheduler.cancelTaskWork(task.id)
+            agentWorkScheduler.cancelRecurringTask(task.id)
+        }
+        _snackbarMessage.value = "Остановлено задач: ${active.size}"
     }
 
     fun selectAgentTask(taskId: Long?) {

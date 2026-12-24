@@ -6,8 +6,9 @@
     <string name="reminder_notification_open_action">Открыть</string>
 
     <!-- Navigation -->
+    <string name="nav_home">Главная</string>
     <string name="nav_chat">Чат</string>
-    <string name="nav_agent">Агент</string>
+    <string name="nav_agent">Агенты</string>
     <string name="nav_memory">Память</string>
     <string name="nav_reminders">Задачи</string>
     <string name="nav_settings">Опции</string>

@@ -81,6 +81,10 @@ interface AgentLogDao {
     @Query("SELECT * FROM agent_logs WHERE taskId = :taskId ORDER BY timestamp ASC, id ASC")
     suspend fun getForTaskOnce(taskId: Long): List<AgentLogEntity>
 
+    /** Последние события всех задач — для блока «Последние действия» в Command Center. */
+    @Query("SELECT * FROM agent_logs ORDER BY timestamp DESC, id DESC LIMIT :limit")
+    fun observeRecent(limit: Int): Flow<List<AgentLogEntity>>
+
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insert(log: AgentLogEntity): Long
 }
