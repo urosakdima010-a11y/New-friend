@@ -242,11 +242,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         val context = com.example.studio.ArchitectPrompts.projectContext(project.name, project.template, files)
         val userPrompt = buildString {
             append(context)
-            if (focusPath != null) append("
-Работа с файлом: $focusPath
-")
-            append("
-Задача: ").append(request.trim())
+            if (focusPath != null) append("\nРабота с файлом: $focusPath\n")
+            append("\nЗадача: ").append(request.trim())
         }
         val outcome = app.aiOrchestrator.generateOnce(
             role = com.example.orchestrator.AgentRole.CODING,
