@@ -127,7 +127,8 @@ class AIOrchestrator(
             settings = settings,
             complexity = complexity,
             isOnline = isOnline,
-            snapshot = snapshot
+            snapshot = snapshot,
+            firebaseAvailable = com.example.ai.FirebaseStatus.isConfigured(context)
         )
         return resourceManager.executeWithFallback(
             taskId = null,
@@ -218,7 +219,8 @@ class AIOrchestrator(
             settings = settings,
             complexity = complexity,
             isOnline = isOnline,
-            snapshot = snapshot
+            snapshot = snapshot,
+            firebaseAvailable = com.example.ai.FirebaseStatus.isConfigured(context)
         )
 
         val economyApplied = settings.economyMode || snapshot.budgetExceeded ||

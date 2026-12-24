@@ -862,7 +862,12 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     currentSettings.providerType == AiProviderType.CUSTOM_OPENAI_COMPATIBLE -> customCloudEngine
                     currentSettings.providerType == AiProviderType.GEMINI_API ||
                         currentSettings.providerType == AiProviderType.ANTHROPIC_CLAUDE -> engineFactory.engineFor(currentSettings.providerType)
-                    else -> geminiEngine
+                    com.example.ai.FirebaseStatus.isConfigured(app) -> geminiEngine
+                    // Firebase в сборке нет: берём модель по ключу, если она есть, иначе объясняем, что сделать
+                    currentSettings.hasGeminiApiKey -> engineFactory.engineFor(AiProviderType.GEMINI_API)
+                    currentSettings.hasAnthropicApiKey -> engineFactory.engineFor(AiProviderType.ANTHROPIC_CLAUDE)
+                    currentSettings.customEndpointUrl.isNotBlank() && currentSettings.hasCustomApiKey -> customCloudEngine
+                    else -> com.example.ai.FirebaseUnavailableEngine()
                 }
 
                 if (!forceOfflineOnce && !currentSettings.offlineModeForced &&

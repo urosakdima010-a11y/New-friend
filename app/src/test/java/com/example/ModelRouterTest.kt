@@ -91,4 +91,17 @@ class ModelRouterTest {
         assertEquals("", GeminiApiEngine.parseText("""{"candidates":[]}"""))
         assertEquals("API key not valid", GeminiApiEngine.errorMessage("""{"error":{"message":"API key not valid"}}"""))
     }
+
+    @Test
+    fun firebaseMissing_routesToKeyedGemini_orOffline_neverFirebase() {
+        val withKey = AppSettings(providerType = AiProviderType.FIREBASE_GEMINI, hasGeminiApiKey = true, geminiPrimaryModel = "gemini-4-hydrogen")
+        val (p1, _, chain1) = ResourceManager.routeFor(withKey, TaskComplexity.MEDIUM, isOnline = true, snapshot = ResourceSnapshot(), firebaseAvailable = false)
+        assertEquals(AiProviderType.GEMINI_API, p1)
+        assertFalse(chain1.any { it.first == AiProviderType.FIREBASE_GEMINI })
+
+        val noKeys = AppSettings(providerType = AiProviderType.FIREBASE_GEMINI)
+        val (p2, _, chain2) = ResourceManager.routeFor(noKeys, TaskComplexity.MEDIUM, isOnline = true, snapshot = ResourceSnapshot(), firebaseAvailable = false)
+        assertEquals(AiProviderType.OFFLINE_LOCAL, p2)
+        assertTrue(chain2.isEmpty())
+    }
 }

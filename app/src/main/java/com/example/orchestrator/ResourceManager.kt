@@ -53,9 +53,10 @@ class ResourceManager(
         settings: AppSettings,
         complexity: TaskComplexity,
         isOnline: Boolean,
-        snapshot: ResourceSnapshot
+        snapshot: ResourceSnapshot,
+        firebaseAvailable: Boolean = true
     ): Triple<AiProviderType, String, List<Pair<AiProviderType, String>>> =
-        routeFor(settings, complexity, isOnline, snapshot)
+        routeFor(settings, complexity, isOnline, snapshot, firebaseAvailable)
 
     /**
      * Executes an LLM prompt using the primary provider and transparently falls back across
@@ -189,7 +190,8 @@ class ResourceManager(
             settings: AppSettings,
             complexity: TaskComplexity,
             isOnline: Boolean,
-            snapshot: ResourceSnapshot
+            snapshot: ResourceSnapshot,
+            firebaseAvailable: Boolean = true
         ): Triple<AiProviderType, String, List<Pair<AiProviderType, String>>> {
             val hasCustom = settings.customEndpointUrl.isNotBlank() && settings.hasCustomApiKey
             val forceOffline = settings.offlineModeForced ||
@@ -234,24 +236,25 @@ class ResourceManager(
                     keyed.first { it.first == AiProviderType.GEMINI_API }
                 settings.providerType == AiProviderType.CUSTOM_OPENAI_COMPATIBLE && hasCustom ->
                     keyed.first { it.first == AiProviderType.CUSTOM_OPENAI_COMPATIBLE }
-                settings.providerType == AiProviderType.FIREBASE_GEMINI && economy ->
+                settings.providerType == AiProviderType.FIREBASE_GEMINI && firebaseAvailable && economy ->
                     AiProviderType.FIREBASE_GEMINI to ECONOMY_GEMINI_MODEL
-                settings.providerType == AiProviderType.FIREBASE_GEMINI ->
+                settings.providerType == AiProviderType.FIREBASE_GEMINI && firebaseAvailable ->
                     AiProviderType.FIREBASE_GEMINI to settings.geminiPrimaryModel.ifBlank { PRIMARY_GEMINI_MODEL }
-                // Выбран провайдер с ключом, но ключа нет: берём первый настроенный
+                // Выбранный провайдер недоступен (нет ключа или Firebase): берём первый настроенный
                 keyed.isNotEmpty() -> keyed.first()
-                else -> AiProviderType.FIREBASE_GEMINI to settings.geminiPrimaryModel.ifBlank { PRIMARY_GEMINI_MODEL }
+                firebaseAvailable -> AiProviderType.FIREBASE_GEMINI to settings.geminiPrimaryModel.ifBlank { PRIMARY_GEMINI_MODEL }
+                else -> AiProviderType.OFFLINE_LOCAL to LOCAL_MODEL_NAME
             }
 
             // Резервная цепочка без повторов: другие ключи → Firebase (если ключей нет или он основной) → офлайн
             val chain = mutableListOf<Pair<AiProviderType, String>>()
             keyed.filter { it.first != primary.first }.forEach { chain.add(it) }
-            if (keyed.isEmpty() || primary.first == AiProviderType.FIREBASE_GEMINI) {
+            if (firebaseAvailable && (keyed.isEmpty() || primary.first == AiProviderType.FIREBASE_GEMINI)) {
                 if (primary != (AiProviderType.FIREBASE_GEMINI to ECONOMY_GEMINI_MODEL)) {
                     chain.add(AiProviderType.FIREBASE_GEMINI to ECONOMY_GEMINI_MODEL)
                 }
             }
-            chain.add(AiProviderType.OFFLINE_LOCAL to LOCAL_MODEL_NAME)
+            if (primary.first != AiProviderType.OFFLINE_LOCAL) chain.add(AiProviderType.OFFLINE_LOCAL to LOCAL_MODEL_NAME)
 
             return Triple(primary.first, primary.second, chain.distinct())
         }

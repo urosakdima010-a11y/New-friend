@@ -303,6 +303,17 @@ fun SettingsScreen(
                         }
                     }
 
+                    val firebaseReady = androidx.compose.runtime.remember { com.example.ai.FirebaseStatus.isConfigured(context) }
+                    if (!firebaseReady) {
+                        Text(
+                            "В этой сборке Gemini через Firebase не работает. Выберите «Gemini API (ключ Google)» " +
+                                "и вставьте бесплатный ключ с aistudio.google.com/apikey.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.error,
+                            modifier = Modifier.testTag("firebase_not_configured")
+                        )
+                    }
+
                     AnimatedVisibility(visible = settings.providerType == AiProviderType.FIREBASE_GEMINI) {
                         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                             HorizontalDivider()
@@ -320,7 +331,8 @@ fun SettingsScreen(
                                 )
                             }
                             Text(
-                                "Ключ API не требуется — запросы защищены Firebase App Check. При перегрузке или таймауте выполняется резервный переход на gemini-3.5-flash-lite.",
+                                if (firebaseReady) "Ключ API не требуется — запросы защищены Firebase App Check. При перегрузке или таймауте выполняется резервный переход на gemini-3.5-flash-lite."
+                                else "Firebase в этой сборке не настроен, поэтому этот вариант не ответит. Выберите «Gemini API (ключ Google)».",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
