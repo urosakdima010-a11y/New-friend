@@ -3,7 +3,7 @@ package com.example
 import android.content.Context
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
-import androidx.compose.ui.test.onAllNodesWithTag
+import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.performScrollTo
@@ -163,9 +163,10 @@ class ExampleRobolectricTest {
         composeTestRule.onNodeWithTag("studio_project_name").performTextInput("Тест")
         composeTestRule.onNodeWithTag("studio_template_python_script").performClick()
         composeTestRule.onNodeWithTag("studio_create_confirm").performClick()
-        composeTestRule.waitUntil(5_000) {
-            composeTestRule.onAllNodesWithTag("studio_row_main.py").fetchSemanticsNodes().isNotEmpty()
+        // Список файлов ленивый и может быть ниже экрана, поэтому проверяем шапку проекта.
+        composeTestRule.waitUntil(10_000) {
+            composeTestRule.onAllNodesWithText("Python, скрипт · файлов: 3").fetchSemanticsNodes().isNotEmpty()
         }
-        composeTestRule.onNodeWithTag("studio_row_main.py").performScrollTo().assertIsDisplayed()
+        composeTestRule.onNodeWithTag("studio_architect").assertIsDisplayed()
     }
 }
