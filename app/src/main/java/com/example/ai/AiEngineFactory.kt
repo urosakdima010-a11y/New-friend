@@ -18,7 +18,7 @@ class AiEngineFactory(
         AiProviderType.OFFLINE_LOCAL -> offline
         AiProviderType.CUSTOM_OPENAI_COMPATIBLE -> custom
         AiProviderType.FIREBASE_GEMINI -> FirebaseGeminiEngine(context) { model ?: "gemini-4-hydrogen" }
-        AiProviderType.GEMINI_API -> GeminiApiEngine(settingsRepository, model)
-        AiProviderType.ANTHROPIC_CLAUDE -> AnthropicClaudeEngine(settingsRepository, model)
+        AiProviderType.GEMINI_API -> GeminiApiEngine(settingsRepository, model, context)
+        AiProviderType.ANTHROPIC_CLAUDE -> AnthropicClaudeEngine(settingsRepository, model, context)
     }
 }

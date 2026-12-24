@@ -116,10 +116,15 @@ class FirebaseGeminiEngine(
         val loadedBitmaps = request.attachments
             .filter { it.isImage }
             .mapNotNull { loadScaledBitmap(it) }
+        // PDF отдаём модели целиком: она читает и текст, и сканы страниц
+        val pdfFiles = request.attachments
+            .filter { !it.isImage && AttachmentPayloads.isPdf(it) }
+            .mapNotNull { att -> loadPdfBytes(att)?.let { att to it } }
+        val sentPdfUris = pdfFiles.map { it.first.uriString }.toSet()
 
         val textPayload = buildString {
             append(request.userPrompt)
-            val fileNotes = request.attachments.filter { !it.isImage }
+            val fileNotes = request.attachments.filter { !it.isImage && it.uriString !in sentPdfUris }
             if (fileNotes.isNotEmpty()) {
                 append("\n\nПрикреплённые файлы:\n")
                 fileNotes.forEach { file ->
@@ -136,9 +141,18 @@ class FirebaseGeminiEngine(
 
         content("user") {
             loadedBitmaps.forEach { image(it) }
+            pdfFiles.forEach { (_, bytes) -> inlineData(bytes, "application/pdf") }
             text(textPayload)
         }
     }
+
+    private fun loadPdfBytes(attachment: ChatAttachment): ByteArray? = runCatching {
+        if (attachment.sizeBytes > AttachmentPayloads.MAX_PDF_BYTES) return null
+        context.contentResolver.openInputStream(Uri.parse(attachment.uriString))?.use { it.readBytes() }
+            ?.takeIf { it.size <= AttachmentPayloads.MAX_PDF_BYTES }
+    }.onFailure {
+        Log.e(TAG, "Failed to read attached PDF ${attachment.displayName}", it)
+    }.getOrNull()
 
     private fun loadScaledBitmap(attachment: ChatAttachment): Bitmap? = runCatching {
         val uri = Uri.parse(attachment.uriString)

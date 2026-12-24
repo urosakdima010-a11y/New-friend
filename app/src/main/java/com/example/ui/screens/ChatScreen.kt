@@ -65,6 +65,7 @@ import androidx.compose.material.icons.outlined.Calculate
 import androidx.compose.material.icons.outlined.NotificationsActive
 import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material.icons.outlined.WbSunny
+import androidx.compose.material3.AssistChip
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
@@ -426,6 +427,25 @@ fun ChatScreen(
                             StagedAttachmentChip(
                                 attachment = att,
                                 onRemove = { viewModel.removeStagedAttachment(att.uriString) }
+                            )
+                        }
+                    }
+                }
+                val attachmentSuggestions = com.example.ai.AttachmentPrompts.suggestionsFor(stagedAttachments)
+                if (attachmentSuggestions.isNotEmpty()) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(top = 6.dp)
+                            .horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        attachmentSuggestions.forEach { suggestion ->
+                            AssistChip(
+                                onClick = { viewModel.sendAttachmentPrompt(suggestion.prompt) },
+                                label = { Text(suggestion.label) },
+                                enabled = !isGenerating,
+                                modifier = Modifier.testTag("attachment_prompt_${suggestion.label}")
                             )
                         }
                     }

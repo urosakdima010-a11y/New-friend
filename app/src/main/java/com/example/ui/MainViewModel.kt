@@ -328,6 +328,13 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    /** Отправляет готовую команду вместе с прикреплёнными файлами. */
+    fun sendAttachmentPrompt(prompt: String) {
+        if (_stagedAttachments.value.isEmpty()) return
+        _composerText.value = prompt
+        sendMessage()
+    }
+
     fun removeStagedAttachment(uriString: String) {
         _stagedAttachments.value = _stagedAttachments.value.filterNot { it.uriString == uriString }
     }

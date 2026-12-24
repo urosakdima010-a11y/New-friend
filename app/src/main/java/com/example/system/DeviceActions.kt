@@ -172,9 +172,13 @@ object AttachmentReader {
             ?: if (forceImage) "image/*" else "application/octet-stream"
         val isImage = forceImage || mime.startsWith("image/")
 
-        val textPreview = if (!isImage && isReadableTextMime(mime, displayName)) {
-            readTextPreview(context, uri)
-        } else null
+        val isPdf = mime == "application/pdf" || displayName.lowercase().endsWith(".pdf")
+        val textPreview = when {
+            isImage -> null
+            isPdf -> readPdfText(context, uri)
+            isReadableTextMime(mime, displayName) -> readTextPreview(context, uri)
+            else -> null
+        }
 
         return ChatAttachment(
             uriString = uri.toString(),
@@ -199,6 +203,30 @@ object AttachmentReader {
             lowerName.endsWith(".py") ||
             lowerName.endsWith(".log")
     }
+
+    /**
+     * Текст PDF прямо на телефоне. Системный PdfRenderer умеет отдавать текст страниц
+     * только с Android 15 (API 35); на старых версиях PDF целиком уходит облачной модели.
+     */
+    private fun readPdfText(context: Context, uri: Uri): String? {
+        if (android.os.Build.VERSION.SDK_INT < 35) return null
+        return runCatching {
+            context.contentResolver.openFileDescriptor(uri, "r")?.use { fd ->
+                android.graphics.pdf.PdfRenderer(fd).use { renderer ->
+                    val text = StringBuilder()
+                    for (index in 0 until minOf(renderer.pageCount, MAX_PDF_PAGES)) {
+                        renderer.openPage(index).use { page ->
+                            page.textContents.forEach { text.append(it.text).append('\n') }
+                        }
+                        if (text.length >= MAX_TEXT_CHARS) break
+                    }
+                    text.toString().trim().take(MAX_TEXT_CHARS).ifBlank { null }
+                }
+            }
+        }.getOrNull()
+    }
+
+    private const val MAX_PDF_PAGES = 30
 
     private fun readTextPreview(context: Context, uri: Uri): String? = runCatching {
         context.contentResolver.openInputStream(uri)?.use { stream ->

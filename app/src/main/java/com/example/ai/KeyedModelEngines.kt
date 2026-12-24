@@ -1,9 +1,13 @@
 package com.example.ai
 
+import android.content.Context
 import android.util.Log
 import com.anthropic.client.okhttp.AnthropicOkHttpClient
 import com.anthropic.errors.AnthropicServiceException
 import com.anthropic.models.beta.AnthropicBeta
+import com.anthropic.models.beta.messages.BetaBase64ImageSource
+import com.anthropic.models.beta.messages.BetaBase64PdfSource
+import com.anthropic.models.beta.messages.BetaContentBlockParam
 import com.anthropic.models.beta.messages.BetaOutputConfig
 import com.anthropic.models.beta.messages.BetaStopReason
 import com.anthropic.models.beta.messages.MessageCreateParams
@@ -45,9 +49,9 @@ internal object CloudPrompt {
         }
     }
 
-    fun userBody(request: AiRequest): String = buildString {
+    fun userBody(request: AiRequest, sentAsMedia: Set<String> = emptySet()): String = buildString {
         append(request.userPrompt)
-        request.attachments.forEach { att ->
+        request.attachments.filter { it.uriString !in sentAsMedia }.forEach { att ->
             append("\n[Вложение: ${att.displayName}]")
             if (!att.extractedTextPreview.isNullOrBlank()) append("\n${att.extractedTextPreview}")
         }
@@ -67,6 +71,7 @@ internal object CloudPrompt {
 class GeminiApiEngine(
     private val settingsRepository: SettingsRepository,
     private val modelOverride: String? = null,
+    private val context: Context? = null,
     private val httpClient: OkHttpClient = defaultHttpClient()
 ) : AiProviderEngine {
 
@@ -81,11 +86,15 @@ class GeminiApiEngine(
             emit(AiStreamEvent.Error("Добавьте ключ Gemini API в Настройках → Провайдер AI."))
             return@flow
         }
+        val media = withContext(Dispatchers.IO) { geminiMedia(request) }
         val contents = JSONArray().apply {
             CloudPrompt.history(request).forEach { msg ->
                 put(part(if (msg.role == "assistant") "model" else "user", msg.content))
             }
-            put(part("user", CloudPrompt.userBody(request)))
+            val parts = JSONArray()
+            media.parts.forEach { parts.put(it) }
+            parts.put(JSONObject().put("text", CloudPrompt.userBody(request, media.sentUris) + AttachmentPayloads.skippedNote(media.skipped)))
+            put(JSONObject().put("role", "user").put("parts", parts))
         }
         val body = JSONObject().apply {
             put("systemInstruction", JSONObject().put("parts", JSONArray().put(JSONObject().put("text", CloudPrompt.system(request)))))
@@ -114,6 +123,30 @@ class GeminiApiEngine(
             val body = JSONObject().put("contents", JSONArray().put(part("user", "Ответь одним словом: OK")))
             "Подключено: ${call(apiKey.trim(), model.ifBlank { ResourceManager.PRIMARY_GEMINI_MODEL }, body).take(40)}"
         }
+    }
+
+    private class Media(val parts: List<JSONObject>, val sentUris: Set<String>, val skipped: List<com.example.data.model.ChatAttachment>)
+
+    /** Фото и PDF как inline_data части Gemini. */
+    private fun geminiMedia(request: AiRequest): Media {
+        val ctx = context ?: return Media(emptyList(), emptySet(), emptyList())
+        val parts = mutableListOf<JSONObject>()
+        val sent = mutableSetOf<String>()
+        val skipped = mutableListOf<com.example.data.model.ChatAttachment>()
+        request.attachments.forEach { att ->
+            val (mime, data) = when {
+                att.isImage -> "image/jpeg" to AttachmentPayloads.imageJpegBase64(ctx, att)
+                AttachmentPayloads.isPdf(att) -> "application/pdf" to AttachmentPayloads.pdfBase64(ctx, att)
+                else -> return@forEach
+            }
+            if (data == null) {
+                skipped.add(att)
+            } else {
+                parts.add(JSONObject().put("inline_data", JSONObject().put("mime_type", mime).put("data", data)))
+                sent.add(att.uriString)
+            }
+        }
+        return Media(parts, sent, skipped)
     }
 
     private fun part(role: String, text: String): JSONObject =
@@ -155,7 +188,8 @@ class GeminiApiEngine(
  */
 class AnthropicClaudeEngine(
     private val settingsRepository: SettingsRepository,
-    private val modelOverride: String? = null
+    private val modelOverride: String? = null,
+    private val context: Context? = null
 ) : AiProviderEngine {
 
     override val label: String = "Claude"
@@ -171,13 +205,15 @@ class AnthropicClaudeEngine(
         val providerLabel = "Claude · $model"
         try {
             val text = withContext(Dispatchers.IO) {
+                val media = claudeMedia(request)
                 send(
                     apiKey = apiKey,
                     model = model,
                     system = CloudPrompt.system(request),
                     history = CloudPrompt.history(request),
-                    user = CloudPrompt.userBody(request),
-                    maxTokens = CHAT_MAX_TOKENS
+                    user = CloudPrompt.userBody(request, media.sentUris) + AttachmentPayloads.skippedNote(media.skipped),
+                    maxTokens = CHAT_MAX_TOKENS,
+                    media = media.blocks
                 )
             }
             emit(AiStreamEvent.Delta(text, providerLabel))
@@ -204,7 +240,8 @@ class AnthropicClaudeEngine(
         system: String?,
         history: List<MessageEntity>,
         user: String,
-        maxTokens: Long
+        maxTokens: Long,
+        media: List<BetaContentBlockParam> = emptyList()
     ): String {
         val client = AnthropicOkHttpClient.builder().apiKey(apiKey).build()
         try {
@@ -223,7 +260,12 @@ class AnthropicClaudeEngine(
             history.forEach { msg ->
                 if (msg.role == "assistant") builder.addAssistantMessage(msg.content) else builder.addUserMessage(msg.content)
             }
-            builder.addUserMessage(user)
+            if (media.isEmpty()) {
+                builder.addUserMessage(user)
+            } else {
+                // Фото и PDF идут перед текстом вопроса
+                builder.addUserMessageOfContentBlockParams(media + BetaContentBlockParam.ofText(user))
+            }
 
             val response = client.beta().messages().create(builder.build())
             if (response.stopReason().orElse(null) == BetaStopReason.REFUSAL) {
@@ -237,6 +279,37 @@ class AnthropicClaudeEngine(
         } finally {
             client.close()
         }
+    }
+
+    private class Media(val blocks: List<BetaContentBlockParam>, val sentUris: Set<String>, val skipped: List<com.example.data.model.ChatAttachment>)
+
+    /** Фото и PDF как блоки image / document для Claude. */
+    private fun claudeMedia(request: AiRequest): Media {
+        val ctx = context ?: return Media(emptyList(), emptySet(), emptyList())
+        val blocks = mutableListOf<BetaContentBlockParam>()
+        val sent = mutableSetOf<String>()
+        val skipped = mutableListOf<com.example.data.model.ChatAttachment>()
+        request.attachments.forEach { att ->
+            val block = when {
+                att.isImage -> AttachmentPayloads.imageJpegBase64(ctx, att)?.let { data ->
+                    BetaContentBlockParam.ofImage(
+                        BetaBase64ImageSource.builder()
+                            .mediaType(BetaBase64ImageSource.MediaType.IMAGE_JPEG)
+                            .data(data)
+                            .build()
+                    )
+                }
+                AttachmentPayloads.isPdf(att) -> AttachmentPayloads.pdfBase64(ctx, att)?.let { data ->
+                    BetaContentBlockParam.ofDocument(BetaBase64PdfSource.builder().data(data).build())
+                }
+                else -> return@forEach
+            }
+            if (block == null) skipped.add(att) else {
+                blocks.add(block)
+                sent.add(att.uriString)
+            }
+        }
+        return Media(blocks, sent, skipped)
     }
 
     companion object {
