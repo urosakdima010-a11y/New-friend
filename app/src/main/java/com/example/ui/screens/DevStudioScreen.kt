@@ -149,6 +149,8 @@ fun DevStudioScreen(viewModel: MainViewModel, onBack: () -> Unit) {
             else -> ProjectDetail(
                 viewModel = viewModel,
                 projectName = project.name,
+                githubRepo = project.githubRepo,
+                githubBranch = project.githubBranch,
                 filePaths = files.map { it.path },
                 architect = architect,
                 onOpenFile = { editingPath = it }
@@ -251,6 +253,8 @@ private fun ProjectList(viewModel: MainViewModel) {
 private fun ProjectDetail(
     viewModel: MainViewModel,
     projectName: String,
+    githubRepo: String,
+    githubBranch: String,
     filePaths: List<String>,
     architect: StudioArchitectState,
     onOpenFile: (String) -> Unit
@@ -263,6 +267,7 @@ private fun ProjectDetail(
         if (uri != null) viewModel.exportStudioProject(uri)
     }
     val rows = remember(filePaths) { ProjectPaths.tree(filePaths) }
+    val settings by viewModel.settings.collectAsStateWithLifecycle()
 
     LazyColumn(
         modifier = Modifier.fillMaxSize().padding(horizontal = 12.dp),
@@ -295,6 +300,16 @@ private fun ProjectDetail(
                 architect = architect,
                 onApply = { viewModel.applyStudioProposal(); request = "" },
                 onDismiss = { viewModel.dismissStudioProposal() }
+            )
+        }
+        item {
+            StudioGitHubCard(
+                viewModel = viewModel,
+                hasToken = settings.hasGitHubToken,
+                projectName = projectName,
+                linkedRepo = githubRepo,
+                linkedBranch = githubBranch,
+                fileCount = filePaths.size
             )
         }
         item {

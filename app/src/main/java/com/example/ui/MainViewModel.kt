@@ -311,6 +311,157 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         )
     }
 
+    // ---------- GitHub для Developer Studio ----------
+    private val _studioGitHub = MutableStateFlow(StudioGitHubState())
+    val studioGitHub: StateFlow<StudioGitHubState> = _studioGitHub.asStateFlow()
+
+    private val _gitHubTokenStatus = MutableStateFlow<String?>(null)
+    val gitHubTokenStatus: StateFlow<String?> = _gitHubTokenStatus.asStateFlow()
+
+    private suspend fun gitHubClient(): com.example.studio.GitHubClient? {
+        val token = app.settingsRepository.readDecryptedGitHubToken()
+        if (token.isBlank()) {
+            _studioGitHub.value = _studioGitHub.value.copy(busy = false, message = "Добавьте токен GitHub в Настройках")
+            return null
+        }
+        return com.example.studio.GitHubClient(token)
+    }
+
+    private fun gitHubWork(label: String, block: suspend (com.example.studio.GitHubClient) -> String?) = viewModelScope.launch {
+        val client = gitHubClient() ?: return@launch
+        _studioGitHub.value = _studioGitHub.value.copy(busy = true, message = label)
+        val result = runCatching {
+            kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { block(client) }
+        }
+        _studioGitHub.value = _studioGitHub.value.copy(
+            busy = false,
+            message = result.fold(onSuccess = { it }, onFailure = { "Ошибка: ${it.message}" })
+        )
+    }
+
+    fun saveGitHubToken(token: String) = viewModelScope.launch {
+        val ok = app.settingsRepository.saveGitHubToken(token)
+        _gitHubTokenStatus.value = when {
+            !ok -> "Не удалось зашифровать токен"
+            token.isBlank() -> "Токен удалён"
+            else -> "Токен сохранён"
+        }
+    }
+
+    fun testGitHubToken(typedToken: String) = viewModelScope.launch {
+        _gitHubTokenStatus.value = "Проверяю…"
+        val token = typedToken.trim().ifBlank { app.settingsRepository.readDecryptedGitHubToken() }
+        if (token.isBlank()) {
+            _gitHubTokenStatus.value = "Введите токен"
+            return@launch
+        }
+        val result = runCatching {
+            kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { com.example.studio.GitHubClient(token).login() }
+        }
+        _gitHubTokenStatus.value = result.fold({ "Подключено как $it" }, { "Ошибка: ${it.message}" })
+    }
+
+    fun loadStudioRepos() = gitHubWork("Загружаю репозитории…") { client ->
+        val repos = client.listRepos()
+        _studioGitHub.value = _studioGitHub.value.copy(repos = repos)
+        if (repos.isEmpty()) "Репозиториев нет" else null
+    }
+
+    fun linkStudioRepo(repo: String, branch: String) = viewModelScope.launch {
+        val projectId = _studioProjectId.value ?: return@launch
+        val cleanRepo = repo.trim()
+        val cleanBranch = branch.trim().ifBlank { "main" }
+        if (!com.example.studio.GitHubParsing.isValidFullName(cleanRepo) || !com.example.studio.GitHubParsing.isValidBranch(cleanBranch)) {
+            _studioGitHub.value = _studioGitHub.value.copy(message = "Репозиторий в виде владелец/имя, ветка латиницей")
+            return@launch
+        }
+        app.devStudioRepository.linkGitHub(projectId, cleanRepo, cleanBranch)
+        _studioGitHub.value = _studioGitHub.value.copy(message = "Проект связан с $cleanRepo ($cleanBranch)", runs = emptyList())
+    }
+
+    fun createStudioRepo(name: String) {
+        val projectId = _studioProjectId.value ?: return
+        gitHubWork("Создаю приватный репозиторий…") { client ->
+            val project = app.devStudioRepository.getProject(projectId)
+            val repo = client.createPrivateRepo(name, project?.description?.ifBlank { project.name }.orEmpty())
+            app.devStudioRepository.linkGitHub(projectId, repo.fullName, repo.defaultBranch)
+            "Создан приватный репозиторий ${repo.fullName}"
+        }
+    }
+
+    fun pushStudioToGitHub(commitMessage: String) {
+        val projectId = _studioProjectId.value ?: return
+        gitHubWork("Отправляю файлы в GitHub…") { client ->
+            val project = app.devStudioRepository.getProject(projectId) ?: error("Проект не найден")
+            require(project.githubRepo.isNotBlank()) { "Сначала свяжите проект с репозиторием" }
+            val files = app.devStudioRepository.getFiles(projectId)
+            val result = client.pushFiles(
+                project.githubRepo,
+                project.githubBranch,
+                files,
+                commitMessage.trim().ifBlank { "My AI Developer Studio: обновление проекта" }
+            )
+            logStudio("Отправлено в ${project.githubRepo}: ${result.filesPushed} файл(ов), коммит ${result.commitSha.take(7)}")
+            _studioGitHub.value = _studioGitHub.value.copy(lastCommitUrl = result.commitUrl)
+            "Отправлено ${result.filesPushed} файл(ов) одним коммитом ${result.commitSha.take(7)}"
+        }
+    }
+
+    fun refreshStudioRuns() {
+        val projectId = _studioProjectId.value ?: return
+        gitHubWork("Обновляю сборки…") { client ->
+            val project = app.devStudioRepository.getProject(projectId) ?: error("Проект не найден")
+            require(project.githubRepo.isNotBlank()) { "Проект не связан с репозиторием" }
+            val runs = client.listRuns(project.githubRepo, project.githubBranch)
+            _studioGitHub.value = _studioGitHub.value.copy(runs = runs)
+            if (runs.isEmpty()) "Сборок пока нет. Добавьте CI и отправьте проект." else null
+        }
+    }
+
+    fun rerunStudioRun(runId: Long) {
+        val projectId = _studioProjectId.value ?: return
+        gitHubWork("Перезапускаю упавшие задачи…") { client ->
+            val project = app.devStudioRepository.getProject(projectId) ?: error("Проект не найден")
+            client.rerunFailed(project.githubRepo, runId)
+            "Перезапуск отправлен. Обновите список через минуту."
+        }
+    }
+
+    /** AI разбирает лог упавшей сборки и предлагает исправление файлами. */
+    fun analyzeStudioRun(runId: Long) {
+        val projectId = _studioProjectId.value ?: return
+        gitHubWork("Читаю лог сборки…") { client ->
+            val project = app.devStudioRepository.getProject(projectId) ?: error("Проект не найден")
+            val (steps, excerpt) = client.failureReport(project.githubRepo, runId)
+            if (excerpt.isBlank() && steps.isEmpty()) return@gitHubWork "GitHub не отдал лог этой сборки"
+            val request = buildString {
+                append("Сборка GitHub Actions упала. Найди причину и исправь файлы проекта.\n")
+                if (steps.isNotEmpty()) append("Упавшие шаги: ${steps.joinToString()}\n")
+                append("Выдержка из лога:\n").append(excerpt)
+            }
+            kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Main) { runStudioArchitect(request) }
+            "Лог передан AI-архитектору. Исправление появится в карточке архитектора."
+        }
+    }
+
+    /** Предлагает файл CI для шаблона проекта. Применяется кнопкой, как и файлы архитектора. */
+    fun proposeStudioCi() = viewModelScope.launch {
+        val projectId = _studioProjectId.value ?: return@launch
+        val project = app.devStudioRepository.getProject(projectId) ?: return@launch
+        val template = com.example.studio.ProjectTemplate.fromKey(project.template)
+        val existing = app.devStudioRepository.getFiles(projectId).firstOrNull { it.path == com.example.studio.CiWorkflows.PATH }
+        _studioArchitect.value = StudioArchitectState.Proposal(
+            summary = "Файл GitHub Actions для шаблона «${template.title}». Сборка запускается при каждой отправке в GitHub.",
+            files = listOf(
+                StudioProposedFile(com.example.studio.CiWorkflows.PATH, com.example.studio.CiWorkflows.forTemplate(template), existing?.content)
+            ),
+            rejectedPaths = emptyList(),
+            modelName = "шаблон"
+        )
+    }
+
+    fun clearStudioGitHubMessage() { _studioGitHub.value = _studioGitHub.value.copy(message = null) }
+
     // Журнал агентов привязан к задачам, поэтому действия студии пишутся в системный лог.
     private fun logStudio(message: String) {
         android.util.Log.i("DevStudio", message)
@@ -1301,3 +1452,11 @@ sealed interface StudioArchitectState {
     ) : StudioArchitectState
     data class Failed(val message: String) : StudioArchitectState
 }
+
+data class StudioGitHubState(
+    val busy: Boolean = false,
+    val message: String? = null,
+    val repos: List<com.example.studio.GitHubRepo> = emptyList(),
+    val runs: List<com.example.studio.GitHubRun> = emptyList(),
+    val lastCommitUrl: String? = null
+)

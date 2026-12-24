@@ -19,6 +19,9 @@ class DevStudioRepository(private val dao: DevStudioDao) {
         return id
     }
 
+    suspend fun linkGitHub(projectId: Long, repo: String, branch: String) =
+        dao.linkGitHub(projectId, repo.trim(), branch.trim().ifBlank { "main" })
+
     suspend fun deleteProject(id: Long) {
         dao.deleteFilesOf(id)
         dao.deleteProject(id)

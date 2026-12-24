@@ -72,6 +72,8 @@ data class AppSettings(
     val geminiApiKeyMasked: String = "",
     val hasAnthropicApiKey: Boolean = false,
     val anthropicApiKeyMasked: String = "",
+    val hasGitHubToken: Boolean = false,
+    val gitHubTokenMasked: String = "",
     val anthropicModel: String = DEFAULT_ANTHROPIC_MODEL,
     val offlineModeForced: Boolean = false,
     val searchEnabled: Boolean = false,
@@ -113,6 +115,8 @@ class SettingsRepository(private val context: Context) {
         val ANTHROPIC_API_KEY_ENC = stringPreferencesKey("anthropic_api_key_enc")
         val ANTHROPIC_API_KEY_MASK = stringPreferencesKey("anthropic_api_key_mask")
         val ANTHROPIC_MODEL = stringPreferencesKey("anthropic_model")
+        val GITHUB_TOKEN_ENC = stringPreferencesKey("github_token_enc")
+        val GITHUB_TOKEN_MASK = stringPreferencesKey("github_token_mask")
         val OFFLINE_FORCED = booleanPreferencesKey("offline_forced")
         val SEARCH_ENABLED = booleanPreferencesKey("search_enabled")
         val SEARCH_BACKEND_URL = stringPreferencesKey("search_backend_url")
@@ -156,6 +160,8 @@ class SettingsRepository(private val context: Context) {
             geminiApiKeyMasked = prefs[Keys.GEMINI_API_KEY_MASK].orEmpty(),
             hasAnthropicApiKey = prefs[Keys.ANTHROPIC_API_KEY_ENC].orEmpty().isNotBlank(),
             anthropicApiKeyMasked = prefs[Keys.ANTHROPIC_API_KEY_MASK].orEmpty(),
+            hasGitHubToken = prefs[Keys.GITHUB_TOKEN_ENC].orEmpty().isNotBlank(),
+            gitHubTokenMasked = prefs[Keys.GITHUB_TOKEN_MASK].orEmpty(),
             anthropicModel = prefs[Keys.ANTHROPIC_MODEL]?.takeIf { it.isNotBlank() } ?: DEFAULT_ANTHROPIC_MODEL,
             offlineModeForced = prefs[Keys.OFFLINE_FORCED] ?: false,
             searchEnabled = prefs[Keys.SEARCH_ENABLED] ?: false,
@@ -242,6 +248,13 @@ class SettingsRepository(private val context: Context) {
 
     suspend fun readDecryptedAnthropicApiKey(): String =
         SecureKeyStore.decrypt(context.myAiDataStore.data.first()[Keys.ANTHROPIC_API_KEY_ENC].orEmpty())
+
+    /** Личный токен GitHub (fine-grained). Пустая строка удаляет токен. */
+    suspend fun saveGitHubToken(plainToken: String): Boolean =
+        saveEncrypted(Keys.GITHUB_TOKEN_ENC, Keys.GITHUB_TOKEN_MASK, plainToken)
+
+    suspend fun readDecryptedGitHubToken(): String =
+        SecureKeyStore.decrypt(context.myAiDataStore.data.first()[Keys.GITHUB_TOKEN_ENC].orEmpty())
 
     suspend fun updateAnthropicModel(model: String) {
         context.myAiDataStore.edit { it[Keys.ANTHROPIC_MODEL] = model.trim() }

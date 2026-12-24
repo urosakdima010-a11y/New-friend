@@ -24,7 +24,7 @@ import androidx.sqlite.db.SupportSQLiteDatabase
         DevProjectEntity::class,
         DevFileEntity::class
     ],
-    version = 5,
+    version = 6,
     exportSchema = false
 )
 abstract class MyAiDatabase : RoomDatabase() {
@@ -237,6 +237,14 @@ abstract class MyAiDatabase : RoomDatabase() {
             }
         }
 
+        /** Этап 7: проект Developer Studio связывается с репозиторием GitHub. */
+        val MIGRATION_5_6 = object : Migration(5, 6) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE `dev_projects` ADD COLUMN `githubRepo` TEXT NOT NULL DEFAULT ''")
+                db.execSQL("ALTER TABLE `dev_projects` ADD COLUMN `githubBranch` TEXT NOT NULL DEFAULT 'main'")
+            }
+        }
+
         @Volatile
         private var instance: MyAiDatabase? = null
 
@@ -247,7 +255,7 @@ abstract class MyAiDatabase : RoomDatabase() {
                     MyAiDatabase::class.java,
                     "my_ai_local.db"
                 )
-                    .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5)
+                    .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6)
                     .build()
                     .also { instance = it }
             }

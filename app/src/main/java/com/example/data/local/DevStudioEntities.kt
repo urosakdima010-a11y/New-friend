@@ -16,6 +16,9 @@ data class DevProjectEntity(
     val name: String,
     val description: String = "",
     val template: String,
+    /** Связанный репозиторий GitHub в виде владелец/имя; пусто — не связан. */
+    val githubRepo: String = "",
+    val githubBranch: String = "main",
     val createdAt: Long = System.currentTimeMillis(),
     val updatedAt: Long = System.currentTimeMillis()
 )
@@ -45,6 +48,9 @@ interface DevStudioDao {
 
     @Update
     suspend fun updateProject(project: DevProjectEntity)
+
+    @Query("UPDATE dev_projects SET githubRepo = :repo, githubBranch = :branch WHERE id = :id")
+    suspend fun linkGitHub(id: Long, repo: String, branch: String)
 
     @Query("UPDATE dev_projects SET updatedAt = :now WHERE id = :id")
     suspend fun touchProject(id: Long, now: Long = System.currentTimeMillis())
