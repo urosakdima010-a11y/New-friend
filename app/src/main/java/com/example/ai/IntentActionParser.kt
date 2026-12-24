@@ -79,7 +79,8 @@ object IntentActionParser {
             .replace(MINUTES_REGEX, "")
             .replace(HOURS_REGEX, "")
             .replace(TIME_REGEX, "")
-            .replace(Regex("\\b(завтра|сегодня|пожалуйста|на)\\b", RegexOption.IGNORE_CASE), "")
+            // Без \b: на JVM он не видит границ русских слов
+            .replace(Regex("(?<!\\p{L})(завтра|сегодня|пожалуйста|на)(?!\\p{L})", RegexOption.IGNORE_CASE), "")
             .replace(Regex("\\s+"), " ")
             .trim()
             .trim(',', ':', '-')
