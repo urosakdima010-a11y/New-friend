@@ -30,6 +30,7 @@ import com.example.data.local.AgentTaskEntity
 import com.example.data.local.ConversationEntity
 import com.example.data.local.LearningExperienceEntity
 import com.example.data.local.MemoryFactEntity
+import com.example.data.local.MemoryScope
 import com.example.data.local.MessageEntity
 import com.example.data.local.ReminderEntity
 import com.example.data.local.SkillEntity
@@ -572,10 +573,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     // Memory CRUD
-    fun addMemoryFact(content: String, category: String) {
+    fun addMemoryFact(content: String, category: String, scope: MemoryScope = MemoryScope.ALL) {
         if (content.isBlank()) return
         viewModelScope.launch {
-            repo.addMemoryFact(content, category, approved = true)
+            repo.addMemoryFact(content, category, approved = true, scope = scope)
             _snackbarMessage.value = "Добавлено в память"
         }
     }

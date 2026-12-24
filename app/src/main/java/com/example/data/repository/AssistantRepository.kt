@@ -4,6 +4,7 @@ import com.example.data.local.ConversationDao
 import com.example.data.local.ConversationEntity
 import com.example.data.local.MemoryDao
 import com.example.data.local.MemoryFactEntity
+import com.example.data.local.MemoryScope
 import com.example.data.local.MessageDao
 import com.example.data.local.MessageEntity
 import com.example.data.local.ReminderDao
@@ -95,15 +96,19 @@ class AssistantRepository(
     val approvedMemory: Flow<List<MemoryFactEntity>> = memoryDao.observeApproved()
     val pendingMemory: Flow<List<MemoryFactEntity>> = memoryDao.observePending()
 
-    suspend fun getActiveMemoryFactsOnce(): List<MemoryFactEntity> = memoryDao.getActiveFactsOnce()
+    /** Факты для обычного чата: доступ «Чат и агенты» и «Только чат». */
+    suspend fun getActiveMemoryFactsOnce(): List<MemoryFactEntity> =
+        memoryDao.getActiveFactsInScopes(MemoryScope.FOR_CHAT)
 
     suspend fun addMemoryFact(
         content: String,
         category: String = "other",
         approved: Boolean = true,
-        sourceMessageId: Long? = null
+        sourceMessageId: Long? = null,
+        scope: MemoryScope = MemoryScope.ALL
     ): Long = memoryDao.insert(
         MemoryFactEntity(
+            scope = scope.key,
             category = category,
             content = content.trim(),
             isApproved = approved,

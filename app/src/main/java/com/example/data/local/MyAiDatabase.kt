@@ -22,7 +22,7 @@ import androidx.sqlite.db.SupportSQLiteDatabase
         VerificationReportEntity::class,
         ResourceUsageEntity::class
     ],
-    version = 3,
+    version = 4,
     exportSchema = false
 )
 abstract class MyAiDatabase : RoomDatabase() {
@@ -208,6 +208,13 @@ abstract class MyAiDatabase : RoomDatabase() {
             }
         }
 
+        /** Версия 4: разграничение доступа к памяти (колонка scope, по умолчанию «all»). */
+        val MIGRATION_3_4 = object : Migration(3, 4) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE `memory_facts` ADD COLUMN `scope` TEXT NOT NULL DEFAULT 'all'")
+            }
+        }
+
         @Volatile
         private var instance: MyAiDatabase? = null
 
@@ -218,7 +225,7 @@ abstract class MyAiDatabase : RoomDatabase() {
                     MyAiDatabase::class.java,
                     "my_ai_local.db"
                 )
-                    .addMigrations(MIGRATION_1_2, MIGRATION_2_3)
+                    .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4)
                     .build()
                     .also { instance = it }
             }

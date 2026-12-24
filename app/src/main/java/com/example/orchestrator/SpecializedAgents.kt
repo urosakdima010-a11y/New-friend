@@ -64,8 +64,10 @@ class MemoryAgent : SpecializedAgent {
             if (facts.isEmpty()) {
                 append("• Одобренные факты: пока отсутствуют.\n")
             } else {
-                append("• Одобренные факты (${facts.size}):\n")
-                facts.take(8).forEach { append("  - ${it.content}\n") }
+                // Сначала факты, подходящие к задаче по словам, затем самые свежие
+                val ranked = com.example.agent.MemorySearch.rankFactsForGoal(blackboard.goal, facts, 8)
+                append("• Одобренные факты (${facts.size}, показаны ${ranked.size} по релевантности):\n")
+                ranked.forEach { append("  - ${it.content}\n") }
             }
             if (reminders.isNotEmpty()) {
                 append("• Активные напоминания (${reminders.size}):\n")

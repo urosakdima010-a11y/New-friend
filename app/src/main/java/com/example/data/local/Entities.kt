@@ -46,8 +46,30 @@ data class MemoryFactEntity(
     val isApproved: Boolean = true,
     val isEnabled: Boolean = true,
     val sourceMessageId: Long? = null,
-    val createdAt: Long = System.currentTimeMillis()
+    val createdAt: Long = System.currentTimeMillis(),
+    /** Кто может читать запись: см. [MemoryScope]. Добавлено в версии базы 4. */
+    val scope: String = MemoryScope.ALL.key
 )
+
+/**
+ * Разграничение доступа к памяти.
+ * ALL — чат и агенты, CHAT — только обычный чат, PRIVATE — хранится, но никогда не уходит в модели.
+ */
+enum class MemoryScope(val key: String, val titleRu: String, val descriptionRu: String) {
+    ALL("all", "Чат и агенты", "Используется в чате и всеми агентами"),
+    CHAT("chat", "Только чат", "Агенты не видят эту запись"),
+    PRIVATE("private", "Только для меня", "Хранится на телефоне, не отправляется ни одной модели");
+
+    companion object {
+        fun fromKey(key: String?): MemoryScope = entries.firstOrNull { it.key == key } ?: ALL
+
+        /** Что получает обычный чат. */
+        val FOR_CHAT: List<String> = listOf(ALL.key, CHAT.key)
+
+        /** Что получают агенты и оркестратор. */
+        val FOR_AGENTS: List<String> = listOf(ALL.key)
+    }
+}
 
 @Entity(tableName = "reminders")
 data class ReminderEntity(

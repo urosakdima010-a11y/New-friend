@@ -6,6 +6,7 @@ import com.example.data.local.LearningExperienceDao
 import com.example.data.local.LearningExperienceEntity
 import com.example.data.local.MemoryDao
 import com.example.data.local.MemoryFactEntity
+import com.example.data.local.MemoryScope
 import kotlinx.coroutines.flow.Flow
 import java.util.Locale
 
@@ -22,7 +23,8 @@ class MemoryManager(
     val experiencesFlow: Flow<List<LearningExperienceEntity>> = experienceDao.observeAll()
     val approvedFactsFlow: Flow<List<MemoryFactEntity>> = memoryDao.observeApproved()
 
-    suspend fun getActiveFacts(): List<MemoryFactEntity> = memoryDao.getActiveFactsOnce()
+    /** Факты, доступные агентам и оркестратору (только доступ «Чат и агенты»). */
+    suspend fun getActiveFacts(): List<MemoryFactEntity> = memoryDao.getActiveFactsInScopes(MemoryScope.FOR_AGENTS)
 
     suspend fun saveApprovedFact(content: String, category: String = "personal"): Long =
         memoryDao.insert(

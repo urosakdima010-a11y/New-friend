@@ -7,6 +7,8 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -39,6 +41,7 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.PrimaryTabRow
+import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
@@ -65,7 +68,9 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.R
 import com.example.data.local.ConversationEntity
+import com.example.agent.MemorySearch
 import com.example.data.local.MemoryFactEntity
+import com.example.data.local.MemoryScope
 import com.example.ui.MainViewModel
 import com.example.ui.components.EmptyStateBlock
 import java.text.SimpleDateFormat
@@ -77,6 +82,8 @@ private val memoryCategories = listOf(
     "preferences" to "Предпочтения",
     "work" to "Работа",
     "projects" to "Проекты",
+    "decisions" to "Решения",
+    "docs" to "Документация",
     "other" to "Другое"
 )
 
@@ -92,6 +99,9 @@ fun MemoryScreen(
     val approved by viewModel.approvedMemory.collectAsStateWithLifecycle()
     val pending by viewModel.pendingMemory.collectAsStateWithLifecycle()
     val conversations by viewModel.conversations.collectAsStateWithLifecycle()
+    val experiences by viewModel.learningExperiences.collectAsStateWithLifecycle()
+    val skills by viewModel.skills.collectAsStateWithLifecycle()
+    var memoryQuery by remember { mutableStateOf("") }
 
     var selectedTab by remember { mutableIntStateOf(0) }
     var searchQuery by remember { mutableStateOf("") }
@@ -222,6 +232,57 @@ fun MemoryScreen(
                         ),
                         verticalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
+                        item {
+                            OutlinedTextField(
+                                value = memoryQuery,
+                                onValueChange = { memoryQuery = it },
+                                placeholder = { Text("Поиск по всей памяти…") },
+                                leadingIcon = { Icon(Icons.Filled.Search, contentDescription = null) },
+                                trailingIcon = {
+                                    if (memoryQuery.isNotEmpty()) {
+                                        IconButton(onClick = { memoryQuery = "" }) {
+                                            Icon(Icons.Filled.Close, contentDescription = "Очистить поиск")
+                                        }
+                                    }
+                                },
+                                singleLine = true,
+                                shape = RoundedCornerShape(18.dp),
+                                modifier = Modifier.fillMaxWidth().testTag("memory_search_input")
+                            )
+                        }
+                        if (memoryQuery.isNotBlank()) {
+                            val hits = MemorySearch.search(
+                                query = memoryQuery,
+                                facts = approved + pending,
+                                experiences = experiences,
+                                skills = skills,
+                                conversations = conversations
+                            )
+                            if (hits.isEmpty()) {
+                                item {
+                                    Text(
+                                        "Ничего не найдено. Поиск идёт по фактам, опыту, навыкам и названиям диалогов.",
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        modifier = Modifier.testTag("memory_search_empty")
+                                    )
+                                }
+                            } else {
+                                items(hits, key = { "hit_${it.kind}_${it.id}" }) { hit ->
+                                    MemorySearchHitCard(
+                                        hit = hit,
+                                        onClick = {
+                                            when (hit.kind) {
+                                                MemorySearch.Kind.FACT ->
+                                                    editingFact = (approved + pending).firstOrNull { it.id == hit.id }
+                                                MemorySearch.Kind.CONVERSATION -> onOpenConversation(hit.id)
+                                                else -> Unit
+                                            }
+                                        }
+                                    )
+                                }
+                            }
+                        } else {
                         if (pending.isNotEmpty()) {
                             item {
                                 Text(
@@ -265,6 +326,7 @@ fun MemoryScreen(
                                     onDelete = { viewModel.deleteMemoryFact(fact.id) }
                                 )
                             }
+                        }
                         }
                     }
                 } else {
@@ -359,12 +421,12 @@ fun MemoryScreen(
                 showAddFactDialog = false
                 editingFact = null
             },
-            onSave = { content, category ->
+            onSave = { content, category, scope ->
                 val target = editingFact
                 if (target != null) {
-                    viewModel.updateMemoryFact(target.copy(content = content, category = category))
+                    viewModel.updateMemoryFact(target.copy(content = content, category = category, scope = scope.key))
                 } else {
-                    viewModel.addMemoryFact(content, category)
+                    viewModel.addMemoryFact(content, category, scope)
                 }
                 showAddFactDialog = false
                 editingFact = null
@@ -459,6 +521,15 @@ private fun ApprovedMemoryCard(
                         modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
                     )
                 }
+                val scope = MemoryScope.fromKey(fact.scope)
+                if (scope != MemoryScope.ALL) {
+                    Spacer(Modifier.width(6.dp))
+                    Text(
+                        scope.titleRu,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
                 Spacer(Modifier.weight(1f))
                 Switch(
                     checked = fact.isEnabled,
@@ -497,14 +568,16 @@ private fun ApprovedMemoryCard(
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun MemoryFactDialog(
     initial: MemoryFactEntity?,
     onDismiss: () -> Unit,
-    onSave: (String, String) -> Unit
+    onSave: (String, String, MemoryScope) -> Unit
 ) {
     var content by remember(initial) { mutableStateOf(initial?.content.orEmpty()) }
     var selectedCategory by remember(initial) { mutableStateOf(initial?.category ?: "personal") }
+    var selectedScope by remember(initial) { mutableStateOf(MemoryScope.fromKey(initial?.scope)) }
 
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -521,11 +594,11 @@ private fun MemoryFactDialog(
                     modifier = Modifier.fillMaxWidth().testTag("memory_content_input")
                 )
                 Text("Категория", style = MaterialTheme.typography.labelMedium)
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp)
                 ) {
-                    memoryCategories.take(3).forEach { (key, label) ->
+                    memoryCategories.forEach { (key, label) ->
                         FilterChip(
                             selected = selectedCategory == key,
                             onClick = { selectedCategory = key },
@@ -533,23 +606,31 @@ private fun MemoryFactDialog(
                         )
                     }
                 }
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
-                ) {
-                    memoryCategories.drop(3).forEach { (key, label) ->
-                        FilterChip(
-                            selected = selectedCategory == key,
-                            onClick = { selectedCategory = key },
-                            label = { Text(label, maxLines = 1) }
-                        )
+                Text("Кто видит запись", style = MaterialTheme.typography.labelMedium)
+                MemoryScope.entries.forEach { scope ->
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable { selectedScope = scope }
+                            .testTag("memory_scope_${scope.key}")
+                    ) {
+                        RadioButton(selected = selectedScope == scope, onClick = { selectedScope = scope })
+                        Column {
+                            Text(scope.titleRu, style = MaterialTheme.typography.bodyMedium)
+                            Text(
+                                scope.descriptionRu,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
                     }
                 }
             }
         },
         confirmButton = {
             Button(
-                onClick = { onSave(content.trim(), selectedCategory) },
+                onClick = { onSave(content.trim(), selectedCategory, selectedScope) },
                 enabled = content.trim().isNotEmpty(),
                 modifier = Modifier.testTag("memory_save_button")
             ) { Text("Сохранить") }
@@ -558,4 +639,35 @@ private fun MemoryFactDialog(
             TextButton(onClick = onDismiss) { Text("Отмена") }
         }
     )
+}
+
+@Composable
+private fun MemorySearchHitCard(hit: MemorySearch.Hit, onClick: () -> Unit) {
+    Surface(
+        shape = RoundedCornerShape(14.dp),
+        color = MaterialTheme.colorScheme.surfaceContainer,
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable(onClick = onClick)
+            .testTag("memory_hit_${hit.kind.name.lowercase()}")
+    ) {
+        Column(modifier = Modifier.padding(12.dp)) {
+            Text(
+                if (hit.kind == MemorySearch.Kind.FACT) "${hit.kind.titleRu} · ${categoryLabel(hit.title)}" else hit.kind.titleRu,
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.secondary
+            )
+            val main = if (hit.kind == MemorySearch.Kind.FACT) hit.snippet else hit.title
+            Text(main, style = MaterialTheme.typography.bodyMedium, maxLines = 3, overflow = TextOverflow.Ellipsis)
+            if (hit.kind != MemorySearch.Kind.FACT && hit.snippet.isNotBlank()) {
+                Text(
+                    hit.snippet,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+        }
+    }
 }

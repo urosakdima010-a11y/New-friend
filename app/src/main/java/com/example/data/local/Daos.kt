@@ -82,6 +82,9 @@ interface MemoryDao {
     @Query("SELECT * FROM memory_facts WHERE isApproved = 1 AND isEnabled = 1 ORDER BY createdAt DESC")
     suspend fun getActiveFactsOnce(): List<MemoryFactEntity>
 
+    @Query("SELECT * FROM memory_facts WHERE isApproved = 1 AND isEnabled = 1 AND scope IN (:scopes) ORDER BY createdAt DESC")
+    suspend fun getActiveFactsInScopes(scopes: List<String>): List<MemoryFactEntity>
+
     @Query("SELECT * FROM memory_facts ORDER BY createdAt DESC")
     suspend fun getAllOnce(): List<MemoryFactEntity>
 
