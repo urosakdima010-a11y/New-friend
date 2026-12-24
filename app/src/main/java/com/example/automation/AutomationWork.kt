@@ -116,8 +116,8 @@ class AutomationWorker(appContext: Context, params: WorkerParameters) : Coroutin
             AutomationAction.DEVICE_REPORT -> {
                 val s = DeviceMonitor.snapshot(app)
                 val text = "Батарея ${s.batteryPercent}%" + (if (s.isCharging) " (заряжается)" else "") +
-                    " · память ${DeviceMonitor.formatBytes(s.storageFreeBytes)} свободно" +
-                    " · ОЗУ ${DeviceMonitor.formatBytes(s.ramAvailableBytes)} свободно"
+                    " · память ${com.example.system.DeviceSnapshot.formatBytes(s.storageFreeBytes)} свободно" +
+                    " · ОЗУ ${com.example.system.DeviceSnapshot.formatBytes(s.ramAvailableBytes)} свободно"
                 notify(app, entity.id, entity.name, text)
                 text
             }
