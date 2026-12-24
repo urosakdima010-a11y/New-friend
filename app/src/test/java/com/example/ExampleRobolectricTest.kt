@@ -4,6 +4,8 @@ import android.content.Context
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.assertIsEnabled
+import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTextInput
@@ -126,8 +128,9 @@ class ExampleRobolectricTest {
     fun commandCenter_sendsCommandToChat() {
         composeTestRule.waitForIdle()
         composeTestRule.onNodeWithTag("command_center_screen").assertIsDisplayed()
-        composeTestRule.onNodeWithTag("cc_input").performTextInput("2 + 2")
-        composeTestRule.onNodeWithTag("cc_send_chat").performClick()
+        composeTestRule.onNodeWithTag("cc_input").performScrollTo().performTextInput("2 + 2")
+        composeTestRule.waitForIdle()
+        composeTestRule.onNodeWithTag("cc_send_chat").performScrollTo().assertIsEnabled().performClick()
         composeTestRule.waitForIdle()
         composeTestRule.onNodeWithTag("chat_input_field").assertIsDisplayed()
     }
