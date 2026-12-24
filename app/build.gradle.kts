@@ -16,8 +16,10 @@ android {
     applicationId = "com.aistudio.myai.krvxmq"
     minSdk = 24
     targetSdk = 37
-    versionCode = 1
-    versionName = "1.0"
+    // CI passes VERSION_CODE (the run number) so every new build can be installed over the
+    // previous one. Local builds fall back to 1.
+    versionCode = System.getenv("VERSION_CODE")?.toIntOrNull() ?: 1
+    versionName = System.getenv("VERSION_NAME")?.takeIf { it.isNotBlank() } ?: "2.0.0-dev"
 
     testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
   }

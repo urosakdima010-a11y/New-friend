@@ -5,6 +5,7 @@ on:
     branches:
       - main
       - master
+      - "v2/**"
     tags:
       - "v*"
   workflow_dispatch:
@@ -106,27 +107,74 @@ jobs:
       - name: Настройка кэша Gradle
         uses: gradle/actions/setup-gradle@v4
 
-      - name: Подготовка ключа debug-подписи
+      - name: Подготовка постоянного ключа подписи
         shell: bash
+        env:
+          SIGNING_KEY_PASSWORD: ${{ secrets.MYAI_SIGNING_PASSWORD }}
         run: |
-          if [ ! -f debug.keystore ]; then
-            if [ -s debug.keystore.base64 ]; then
-              tr -d '\r\n' < debug.keystore.base64 | base64 -d > debug.keystore
-              echo "Ключ debug.keystore восстановлен из debug.keystore.base64."
-            else
-              keytool -genkeypair -v \
-                -keystore debug.keystore \
-                -storepass android \
-                -alias androiddebugkey \
-                -keypass android \
-                -keyalg RSA \
-                -keysize 2048 \
-                -validity 10000 \
-                -dname "CN=Android Debug,O=Android,C=US"
-              echo "Создан стандартный debug.keystore для сборки."
-            fi
-          fi
+          set -euo pipefail
           chmod +x gradlew
+          ENC="signing/myai-signing.keystore.enc"
+
+          gen_key() {
+            rm -f debug.keystore
+            keytool -genkeypair \
+              -keystore debug.keystore \
+              -storepass android \
+              -alias androiddebugkey \
+              -keypass android \
+              -keyalg RSA \
+              -keysize 2048 \
+              -validity 10000 \
+              -dname "CN=My AI,O=My AI,C=UA" > /dev/null 2>&1
+          }
+
+          if [ -z "${SIGNING_KEY_PASSWORD:-}" ]; then
+            # Нет секрета: временный ключ, как раньше. Такую сборку нельзя поставить поверх другой.
+            gen_key
+            echo "SIGNING_MODE=temporary" >> "$GITHUB_ENV"
+            echo "::warning::Секрет MYAI_SIGNING_PASSWORD не задан: APK подписан временным ключом и не встанет поверх другой версии."
+          elif [ -f "$ENC" ]; then
+            if ! openssl enc -d -aes-256-cbc -pbkdf2 -iter 600000 -md sha256 \
+                -in "$ENC" -out debug.keystore -pass env:SIGNING_KEY_PASSWORD 2>/dev/null; then
+              echo "::error::Не удалось расшифровать постоянный ключ. Проверь секрет MYAI_SIGNING_PASSWORD."
+              exit 1
+            fi
+            if ! keytool -list -keystore debug.keystore -storepass android > /dev/null 2>&1; then
+              echo "::error::Ключ расшифрован неверно. Проверь секрет MYAI_SIGNING_PASSWORD."
+              exit 1
+            fi
+            echo "SIGNING_MODE=permanent" >> "$GITHUB_ENV"
+          elif [[ "$GITHUB_REF" == refs/heads/* ]]; then
+            # Первый запуск с секретом: создаём ключ, шифруем паролем из секрета и сохраняем
+            # в ветку только зашифрованный файл. Сам ключ в репозиторий не попадает.
+            gen_key
+            mkdir -p signing
+            openssl enc -e -aes-256-cbc -pbkdf2 -iter 600000 -md sha256 -salt \
+              -in debug.keystore -out "$ENC" -pass env:SIGNING_KEY_PASSWORD
+            git config user.name "github-actions[bot]"
+            git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+            git add "$ENC"
+            git commit -m "chore(signing): сохранить зашифрованный постоянный ключ подписи [skip ci]"
+            if ! git push origin "HEAD:${GITHUB_REF#refs/heads/}"; then
+              echo "::error::Не удалось сохранить зашифрованный ключ в ветку. Запусти сборку ещё раз."
+              exit 1
+            fi
+            echo "SIGNING_MODE=permanent-new" >> "$GITHUB_ENV"
+          else
+            echo "::error::Для сборки тега нужен сохранённый ключ $ENC. Сначала собери ветку с секретом MYAI_SIGNING_PASSWORD."
+            exit 1
+          fi
+
+          FP="$(keytool -list -v -keystore debug.keystore -storepass android -alias androiddebugkey 2>/dev/null \
+            | grep -m1 'SHA256:' | sed 's/.*SHA256: *//')"
+          echo "SIGNING_FINGERPRINT=$FP" >> "$GITHUB_ENV"
+          echo "VERSION_CODE=${{ github.run_number }}" >> "$GITHUB_ENV"
+          if [[ "$GITHUB_REF" == refs/tags/v* ]]; then
+            echo "VERSION_NAME=${GITHUB_REF#refs/tags/v}" >> "$GITHUB_ENV"
+          fi
+          echo "Режим подписи: $(grep SIGNING_MODE "$GITHUB_ENV" | tail -n1 | cut -d= -f2)"
+          echo "Отпечаток сертификата (SHA-256): $FP"
 
       - name: Прогон демо-тестов автономного агента и логики
         id: tests
@@ -205,6 +253,15 @@ jobs:
           print("|---|---|")
           print(f"| **Устанавливаемый APK (`my-ai-debug-apk`)** | {apk_info} |")
           print(f"| **Автотесты (`agent-demo-test-report`)** | Пройдено {passed} из {total} (ошибок: {failures + errors}, пропущено: {skipped}) |")
+          mode = os.environ.get("SIGNING_MODE", "неизвестно")
+          mode_ru = {
+              "permanent": "Постоянный ключ (обновление ставится поверх)",
+              "permanent-new": "Постоянный ключ создан в этом запуске",
+              "temporary": "Временный ключ (нужен секрет MYAI_SIGNING_PASSWORD)",
+          }.get(mode, mode)
+          print(f"| **Подпись APK** | {mode_ru} |")
+          print(f"| **Отпечаток сертификата SHA-256** | `{os.environ.get('SIGNING_FINGERPRINT', '-')}` |")
+          print(f"| **versionCode / versionName** | {os.environ.get('VERSION_CODE', '1')} / {os.environ.get('VERSION_NAME', '2.0.0-dev')} |")
           print("")
           if suites:
               print("### Детализация наборов проверок")
