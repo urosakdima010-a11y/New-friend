@@ -22,9 +22,10 @@ import androidx.sqlite.db.SupportSQLiteDatabase
         VerificationReportEntity::class,
         ResourceUsageEntity::class,
         DevProjectEntity::class,
-        DevFileEntity::class
+        DevFileEntity::class,
+        AutomationEntity::class
     ],
-    version = 6,
+    version = 7,
     exportSchema = false
 )
 abstract class MyAiDatabase : RoomDatabase() {
@@ -41,6 +42,7 @@ abstract class MyAiDatabase : RoomDatabase() {
     abstract fun verificationReportDao(): VerificationReportDao
     abstract fun resourceUsageDao(): ResourceUsageDao
     abstract fun devStudioDao(): DevStudioDao
+    abstract fun automationDao(): AutomationDao
 
     companion object {
         val MIGRATION_1_2 = object : Migration(1, 2) {
@@ -245,6 +247,19 @@ abstract class MyAiDatabase : RoomDatabase() {
             }
         }
 
+        /** Этап 8: сценарии автоматизации. */
+        val MIGRATION_6_7 = object : Migration(6, 7) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    "CREATE TABLE IF NOT EXISTS `automations` (`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, " +
+                        "`name` TEXT NOT NULL, `triggerType` TEXT NOT NULL, `triggerParam` TEXT NOT NULL, " +
+                        "`actionType` TEXT NOT NULL, `actionParam` TEXT NOT NULL, `isEnabled` INTEGER NOT NULL, " +
+                        "`runsToday` INTEGER NOT NULL, `runsDay` TEXT NOT NULL, `lastRunAt` INTEGER, " +
+                        "`lastResult` TEXT NOT NULL, `createdAt` INTEGER NOT NULL)"
+                )
+            }
+        }
+
         @Volatile
         private var instance: MyAiDatabase? = null
 
@@ -255,7 +270,7 @@ abstract class MyAiDatabase : RoomDatabase() {
                     MyAiDatabase::class.java,
                     "my_ai_local.db"
                 )
-                    .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6)
+                    .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6, MIGRATION_6_7)
                     .build()
                     .also { instance = it }
             }

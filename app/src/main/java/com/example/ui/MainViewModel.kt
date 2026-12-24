@@ -311,6 +311,67 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         )
     }
 
+    // ---------- Автоматизации и модули ----------
+    val automations: StateFlow<List<com.example.data.local.AutomationEntity>> = app.database.automationDao()
+        .observeAll()
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
+
+    private val _automationNotice = MutableStateFlow<String?>(null)
+    val automationNotice: StateFlow<String?> = _automationNotice.asStateFlow()
+
+    fun clearAutomationNotice() { _automationNotice.value = null }
+
+    fun createAutomation(
+        name: String,
+        trigger: com.example.automation.AutomationTrigger,
+        triggerParam: String,
+        action: com.example.automation.AutomationAction,
+        actionParam: String
+    ) = viewModelScope.launch {
+        val error = com.example.automation.AutomationRules.validate(name, trigger, triggerParam, action, actionParam)
+        if (error != null) {
+            _automationNotice.value = error
+            return@launch
+        }
+        val entity = com.example.data.local.AutomationEntity(
+            name = name.trim(),
+            triggerType = trigger.key,
+            triggerParam = triggerParam.trim(),
+            actionType = action.key,
+            actionParam = actionParam.trim()
+        )
+        val id = app.database.automationDao().insert(entity)
+        app.automationScheduler.schedule(entity.copy(id = id))
+        _automationNotice.value = "Сценарий «${entity.name}» включён"
+    }
+
+    fun setAutomationEnabled(id: Long, enabled: Boolean) = viewModelScope.launch {
+        val dao = app.database.automationDao()
+        val entity = dao.getById(id) ?: return@launch
+        val updated = entity.copy(isEnabled = enabled)
+        dao.update(updated)
+        app.automationScheduler.schedule(updated)
+    }
+
+    fun runAutomationNow(id: Long) {
+        app.automationScheduler.runNow(id)
+        _automationNotice.value = "Запуск отправлен. Результат появится в карточке."
+    }
+
+    fun deleteAutomation(id: Long) = viewModelScope.launch {
+        app.automationScheduler.cancel(id)
+        app.database.automationDao().delete(id)
+    }
+
+    fun setPluginEnabled(id: String, enabled: Boolean) = viewModelScope.launch {
+        app.settingsRepository.setPluginEnabled(id, enabled)
+        if (id == com.example.plugins.Plugins.AUTOMATIONS) {
+            app.database.automationDao().getAll().forEach { a ->
+                if (enabled) app.automationScheduler.schedule(a) else app.automationScheduler.cancel(a.id)
+            }
+        }
+    }
+
     // ---------- GitHub для Developer Studio ----------
     private val _studioGitHub = MutableStateFlow(StudioGitHubState())
     val studioGitHub: StateFlow<StudioGitHubState> = _studioGitHub.asStateFlow()
@@ -770,7 +831,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                                 isError = false,
                                 providerLabel = event.providerLabel
                             )
-                            if (event.proposedAction != null) {
+                            if (event.proposedAction != null &&
+                                com.example.plugins.Plugins.isEnabled(settingsRepo.getSnapshot(), com.example.plugins.Plugins.DEVICE_ACTIONS)
+                            ) {
                                 repo.updateMessagePendingAction(assistantMsgId, event.proposedAction)
                             }
                         }

@@ -39,6 +39,8 @@ class MyAiApp : Application() {
         private set
     lateinit var devStudioRepository: com.example.studio.DevStudioRepository
         private set
+    lateinit var automationScheduler: com.example.automation.AutomationScheduler
+        private set
 
     override fun onCreate() {
         super.onCreate()
@@ -46,6 +48,7 @@ class MyAiApp : Application() {
         // so the launch Intent extra (FIREBASE_APPCHECK_DEBUG_TOKEN) is available.
         database = MyAiDatabase.getInstance(this)
         devStudioRepository = com.example.studio.DevStudioRepository(database.devStudioDao())
+        automationScheduler = com.example.automation.AutomationScheduler(this)
         settingsRepository = SettingsRepository(this)
         assistantRepository = AssistantRepository(
             conversationDao = database.conversationDao(),

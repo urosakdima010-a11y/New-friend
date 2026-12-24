@@ -92,7 +92,8 @@ fun CommandCenterScreen(
     onOpenTasks: () -> Unit,
     onOpenSettings: () -> Unit,
     onOpenJournal: () -> Unit,
-    onOpenStudio: () -> Unit = {}
+    onOpenStudio: () -> Unit = {},
+    onOpenAutomations: () -> Unit = {}
 ) {
     val context = LocalContext.current
     val settings by viewModel.settings.collectAsStateWithLifecycle()
@@ -374,7 +375,10 @@ fun CommandCenterScreen(
                 QuickModule("Агенты", Icons.Filled.RocketLaunch, "cc_module_agents", onOpenAgents)
                 QuickModule("Память", Icons.Filled.Psychology, "cc_module_memory", onOpenMemory)
                 QuickModule("Задачи", Icons.Filled.NotificationsActive, "cc_module_tasks", onOpenTasks)
-                QuickModule("Developer Studio", Icons.Filled.Code, "cc_module_studio", onOpenStudio)
+                if (com.example.plugins.Plugins.isEnabled(settings, com.example.plugins.Plugins.DEV_STUDIO)) {
+                    QuickModule("Developer Studio", Icons.Filled.Code, "cc_module_studio", onOpenStudio)
+                }
+                QuickModule("Автоматизации", Icons.Filled.AutoAwesome, "cc_module_automations", onOpenAutomations)
                 QuickModule("Журнал", Icons.Filled.History, "cc_module_journal", onOpenJournal)
                 QuickModule("Настройки", Icons.Filled.Settings, "cc_module_settings", onOpenSettings)
             }

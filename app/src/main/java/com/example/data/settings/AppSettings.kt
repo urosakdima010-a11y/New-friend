@@ -8,6 +8,7 @@ import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.floatPreferencesKey
 import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
+import androidx.datastore.preferences.core.stringSetPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import com.example.agent.AutonomyLevel
 import com.example.core.SecureKeyStore
@@ -73,6 +74,7 @@ data class AppSettings(
     val hasAnthropicApiKey: Boolean = false,
     val anthropicApiKeyMasked: String = "",
     val hasGitHubToken: Boolean = false,
+    val disabledPlugins: Set<String> = emptySet(),
     val gitHubTokenMasked: String = "",
     val anthropicModel: String = DEFAULT_ANTHROPIC_MODEL,
     val offlineModeForced: Boolean = false,
@@ -116,6 +118,7 @@ class SettingsRepository(private val context: Context) {
         val ANTHROPIC_API_KEY_MASK = stringPreferencesKey("anthropic_api_key_mask")
         val ANTHROPIC_MODEL = stringPreferencesKey("anthropic_model")
         val GITHUB_TOKEN_ENC = stringPreferencesKey("github_token_enc")
+        val DISABLED_PLUGINS = stringSetPreferencesKey("disabled_plugins")
         val GITHUB_TOKEN_MASK = stringPreferencesKey("github_token_mask")
         val OFFLINE_FORCED = booleanPreferencesKey("offline_forced")
         val SEARCH_ENABLED = booleanPreferencesKey("search_enabled")
@@ -161,6 +164,7 @@ class SettingsRepository(private val context: Context) {
             hasAnthropicApiKey = prefs[Keys.ANTHROPIC_API_KEY_ENC].orEmpty().isNotBlank(),
             anthropicApiKeyMasked = prefs[Keys.ANTHROPIC_API_KEY_MASK].orEmpty(),
             hasGitHubToken = prefs[Keys.GITHUB_TOKEN_ENC].orEmpty().isNotBlank(),
+            disabledPlugins = prefs[Keys.DISABLED_PLUGINS].orEmpty(),
             gitHubTokenMasked = prefs[Keys.GITHUB_TOKEN_MASK].orEmpty(),
             anthropicModel = prefs[Keys.ANTHROPIC_MODEL]?.takeIf { it.isNotBlank() } ?: DEFAULT_ANTHROPIC_MODEL,
             offlineModeForced = prefs[Keys.OFFLINE_FORCED] ?: false,
@@ -248,6 +252,13 @@ class SettingsRepository(private val context: Context) {
 
     suspend fun readDecryptedAnthropicApiKey(): String =
         SecureKeyStore.decrypt(context.myAiDataStore.data.first()[Keys.ANTHROPIC_API_KEY_ENC].orEmpty())
+
+    suspend fun setPluginEnabled(id: String, enabled: Boolean) {
+        context.myAiDataStore.edit {
+            val current = it[Keys.DISABLED_PLUGINS].orEmpty()
+            it[Keys.DISABLED_PLUGINS] = if (enabled) current - id else current + id
+        }
+    }
 
     /** Личный токен GitHub (fine-grained). Пустая строка удаляет токен. */
     suspend fun saveGitHubToken(plainToken: String): Boolean =

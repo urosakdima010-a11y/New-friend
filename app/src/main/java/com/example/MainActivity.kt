@@ -73,6 +73,7 @@ const val ROUTE_REMINDERS = "reminders"
 const val ROUTE_SETTINGS = "settings"
 const val ROUTE_JOURNAL = "journal"
 const val ROUTE_STUDIO = "studio"
+const val ROUTE_AUTOMATIONS = "automations"
 
 private data class NavTab(
     val route: String,
@@ -270,8 +271,12 @@ private fun MyAiRootShell(
                             onOpenTasks = { navigateToTab(ROUTE_REMINDERS) },
                             onOpenSettings = { navigateToTab(ROUTE_SETTINGS) },
                             onOpenJournal = { navController.navigate(ROUTE_JOURNAL) },
-                            onOpenStudio = { navController.navigate(ROUTE_STUDIO) }
+                            onOpenStudio = { navController.navigate(ROUTE_STUDIO) },
+                            onOpenAutomations = { navController.navigate(ROUTE_AUTOMATIONS) }
                         )
+                    }
+                    composable(ROUTE_AUTOMATIONS) {
+                        com.example.ui.screens.AutomationsScreen(viewModel = viewModel, onBack = { navController.popBackStack() })
                     }
                     composable(ROUTE_STUDIO) {
                         com.example.ui.screens.DevStudioScreen(viewModel = viewModel, onBack = { navController.popBackStack() })

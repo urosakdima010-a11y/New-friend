@@ -302,7 +302,7 @@ private fun ProjectDetail(
                 onDismiss = { viewModel.dismissStudioProposal() }
             )
         }
-        item {
+        if (com.example.plugins.Plugins.isEnabled(settings, com.example.plugins.Plugins.GITHUB)) item {
             StudioGitHubCard(
                 viewModel = viewModel,
                 hasToken = settings.hasGitHubToken,

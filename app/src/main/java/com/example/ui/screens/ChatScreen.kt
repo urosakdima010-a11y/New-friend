@@ -431,7 +431,9 @@ fun ChatScreen(
                         }
                     }
                 }
-                val attachmentSuggestions = com.example.ai.AttachmentPrompts.suggestionsFor(stagedAttachments)
+                val attachmentSuggestions = if (com.example.plugins.Plugins.isEnabled(settings, com.example.plugins.Plugins.DOCUMENTS)) {
+                    com.example.ai.AttachmentPrompts.suggestionsFor(stagedAttachments)
+                } else emptyList()
                 if (attachmentSuggestions.isNotEmpty()) {
                     Row(
                         modifier = Modifier
