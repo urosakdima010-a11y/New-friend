@@ -91,6 +91,7 @@ fun SettingsScreen(
     val context = LocalContext.current
     val settings by viewModel.settings.collectAsStateWithLifecycle()
     val customTestStatus by viewModel.customTestStatus.collectAsStateWithLifecycle()
+    val keyedTestStatus by viewModel.keyedTestStatus.collectAsStateWithLifecycle()
     val isTestingCustom by viewModel.isTestingCustomProvider.collectAsStateWithLifecycle()
     val resourceSnapshot by viewModel.resourceSnapshot.collectAsStateWithLifecycle()
 
@@ -377,6 +378,41 @@ fun SettingsScreen(
                             }
                         }
                     }
+
+                    AnimatedVisibility(visible = settings.providerType == AiProviderType.GEMINI_API) {
+                        KeyedProviderEditor(
+                            tagPrefix = "gemini_api",
+                            savedModel = settings.geminiPrimaryModel,
+                            modelHint = "gemini-4-hydrogen",
+                            hasKey = settings.hasGeminiApiKey,
+                            maskedKey = settings.geminiApiKeyMasked,
+                            keyHelp = "Ключ создаётся в Google AI Studio (раздел Get API key). Firebase не нужен.",
+                            testStatus = keyedTestStatus?.takeIf { it.first == AiProviderType.GEMINI_API }?.second,
+                            onSave = { model, key -> viewModel.saveGeminiApi(model, key) },
+                            onTest = { model, key -> viewModel.testKeyedProvider(AiProviderType.GEMINI_API, model, key) }
+                        )
+                    }
+
+                    AnimatedVisibility(visible = settings.providerType == AiProviderType.ANTHROPIC_CLAUDE) {
+                        KeyedProviderEditor(
+                            tagPrefix = "anthropic",
+                            savedModel = settings.anthropicModel,
+                            modelHint = "claude-opus-5-6",
+                            hasKey = settings.hasAnthropicApiKey,
+                            maskedKey = settings.anthropicApiKeyMasked,
+                            keyHelp = "Ключ создаётся в Claude Console (platform.claude.com → API keys). " +
+                                "По умолчанию claude-opus-5-6; дешевле — claude-sonnet-5-6 или claude-haiku-5-5.",
+                            testStatus = keyedTestStatus?.takeIf { it.first == AiProviderType.ANTHROPIC_CLAUDE }?.second,
+                            onSave = { model, key -> viewModel.saveAnthropic(model, key) },
+                            onTest = { model, key -> viewModel.testKeyedProvider(AiProviderType.ANTHROPIC_CLAUDE, model, key) }
+                        )
+                    }
+
+                    Text(
+                        "Если выбранная модель недоступна, My AI сам переключится на другие провайдеры с ключами, а затем на офлайн-режим.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
 
                     HorizontalDivider()
                     SettingsSwitchRow(

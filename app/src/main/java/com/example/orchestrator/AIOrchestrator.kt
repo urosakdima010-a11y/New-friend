@@ -10,6 +10,7 @@ import com.example.agent.SkillsManager
 import com.example.agent.TaskPlanner
 import com.example.ai.AiRequest
 import com.example.ai.AiStreamEvent
+import com.example.ai.AiEngineFactory
 import com.example.ai.CustomCloudProviderEngine
 import com.example.ai.FirebaseGeminiEngine
 import com.example.ai.IntentActionParser
@@ -64,6 +65,7 @@ class AIOrchestrator(
     private val searchClient = SecureSearchClient(settingsRepository)
     private val offlineEngine = OfflineRuleBasedEngine()
     private val customEngine = CustomCloudProviderEngine(settingsRepository)
+    private val engineFactory = AiEngineFactory(context, settingsRepository)
     private val geminiEngine by lazy {
         FirebaseGeminiEngine(context) { "gemini-4-hydrogen" }
     }
@@ -84,7 +86,7 @@ class AIOrchestrator(
         val engine = when (provider) {
             AiProviderType.OFFLINE_LOCAL -> offlineEngine
             AiProviderType.CUSTOM_OPENAI_COMPATIBLE -> customEngine
-            AiProviderType.FIREBASE_GEMINI -> FirebaseGeminiEngine(context) { modelName }
+            else -> engineFactory.engineFor(provider, modelName)
         }
         var output = ""
         var err: String? = null
