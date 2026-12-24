@@ -27,6 +27,7 @@ import androidx.compose.material.icons.filled.BatteryChargingFull
 import androidx.compose.material.icons.filled.ChatBubble
 import androidx.compose.material.icons.filled.Code
 import androidx.compose.material.icons.filled.History
+import androidx.compose.material.icons.filled.Shield
 import androidx.compose.material.icons.filled.Memory
 import androidx.compose.material.icons.filled.Mic
 import androidx.compose.material.icons.filled.MicOff
@@ -93,7 +94,8 @@ fun CommandCenterScreen(
     onOpenSettings: () -> Unit,
     onOpenJournal: () -> Unit,
     onOpenStudio: () -> Unit = {},
-    onOpenAutomations: () -> Unit = {}
+    onOpenAutomations: () -> Unit = {},
+    onOpenSecurity: () -> Unit = {}
 ) {
     val context = LocalContext.current
     val settings by viewModel.settings.collectAsStateWithLifecycle()
@@ -379,6 +381,7 @@ fun CommandCenterScreen(
                     QuickModule("Developer Studio", Icons.Filled.Code, "cc_module_studio", onOpenStudio)
                 }
                 QuickModule("Автоматизации", Icons.Filled.AutoAwesome, "cc_module_automations", onOpenAutomations)
+                QuickModule("Безопасность", Icons.Filled.Shield, "cc_module_security", onOpenSecurity)
                 QuickModule("Журнал", Icons.Filled.History, "cc_module_journal", onOpenJournal)
                 QuickModule("Настройки", Icons.Filled.Settings, "cc_module_settings", onOpenSettings)
             }

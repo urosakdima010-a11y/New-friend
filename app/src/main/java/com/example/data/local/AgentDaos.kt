@@ -87,6 +87,9 @@ interface AgentLogDao {
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insert(log: AgentLogEntity): Long
+
+    @Query("SELECT COUNT(*) FROM agent_logs WHERE level = 'ERROR' AND timestamp >= :since")
+    suspend fun countErrorsSince(since: Long): Int
 }
 
 @Dao

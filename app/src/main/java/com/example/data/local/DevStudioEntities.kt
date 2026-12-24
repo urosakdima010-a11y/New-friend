@@ -40,6 +40,9 @@ interface DevStudioDao {
     @Query("SELECT * FROM dev_projects ORDER BY updatedAt DESC")
     fun observeProjects(): Flow<List<DevProjectEntity>>
 
+    @Query("SELECT * FROM dev_projects ORDER BY id")
+    suspend fun getProjectsOnce(): List<DevProjectEntity>
+
     @Query("SELECT * FROM dev_projects WHERE id = :id")
     suspend fun getProject(id: Long): DevProjectEntity?
 

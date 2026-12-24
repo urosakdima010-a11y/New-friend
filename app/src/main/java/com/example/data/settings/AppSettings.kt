@@ -75,6 +75,8 @@ data class AppSettings(
     val anthropicApiKeyMasked: String = "",
     val hasGitHubToken: Boolean = false,
     val disabledPlugins: Set<String> = emptySet(),
+    val appLockEnabled: Boolean = false,
+    val secureScreen: Boolean = false,
     val gitHubTokenMasked: String = "",
     val anthropicModel: String = DEFAULT_ANTHROPIC_MODEL,
     val offlineModeForced: Boolean = false,
@@ -119,6 +121,8 @@ class SettingsRepository(private val context: Context) {
         val ANTHROPIC_MODEL = stringPreferencesKey("anthropic_model")
         val GITHUB_TOKEN_ENC = stringPreferencesKey("github_token_enc")
         val DISABLED_PLUGINS = stringSetPreferencesKey("disabled_plugins")
+        val APP_LOCK = booleanPreferencesKey("app_lock")
+        val SECURE_SCREEN = booleanPreferencesKey("secure_screen")
         val GITHUB_TOKEN_MASK = stringPreferencesKey("github_token_mask")
         val OFFLINE_FORCED = booleanPreferencesKey("offline_forced")
         val SEARCH_ENABLED = booleanPreferencesKey("search_enabled")
@@ -165,6 +169,8 @@ class SettingsRepository(private val context: Context) {
             anthropicApiKeyMasked = prefs[Keys.ANTHROPIC_API_KEY_MASK].orEmpty(),
             hasGitHubToken = prefs[Keys.GITHUB_TOKEN_ENC].orEmpty().isNotBlank(),
             disabledPlugins = prefs[Keys.DISABLED_PLUGINS].orEmpty(),
+            appLockEnabled = prefs[Keys.APP_LOCK] ?: false,
+            secureScreen = prefs[Keys.SECURE_SCREEN] ?: false,
             gitHubTokenMasked = prefs[Keys.GITHUB_TOKEN_MASK].orEmpty(),
             anthropicModel = prefs[Keys.ANTHROPIC_MODEL]?.takeIf { it.isNotBlank() } ?: DEFAULT_ANTHROPIC_MODEL,
             offlineModeForced = prefs[Keys.OFFLINE_FORCED] ?: false,
@@ -252,6 +258,9 @@ class SettingsRepository(private val context: Context) {
 
     suspend fun readDecryptedAnthropicApiKey(): String =
         SecureKeyStore.decrypt(context.myAiDataStore.data.first()[Keys.ANTHROPIC_API_KEY_ENC].orEmpty())
+
+    suspend fun setAppLock(enabled: Boolean) { context.myAiDataStore.edit { it[Keys.APP_LOCK] = enabled } }
+    suspend fun setSecureScreen(enabled: Boolean) { context.myAiDataStore.edit { it[Keys.SECURE_SCREEN] = enabled } }
 
     suspend fun setPluginEnabled(id: String, enabled: Boolean) {
         context.myAiDataStore.edit {

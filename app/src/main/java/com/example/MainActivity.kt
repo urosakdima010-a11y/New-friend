@@ -74,6 +74,7 @@ const val ROUTE_SETTINGS = "settings"
 const val ROUTE_JOURNAL = "journal"
 const val ROUTE_STUDIO = "studio"
 const val ROUTE_AUTOMATIONS = "automations"
+const val ROUTE_SECURITY = "security"
 
 private data class NavTab(
     val route: String,
@@ -93,8 +94,47 @@ private val navTabs = listOf(
 )
 
 class MainActivity : ComponentActivity() {
+    /** Показывается ли экран блокировки вместо приложения. */
+    private val locked = androidx.compose.runtime.mutableStateOf(false)
+    private var lockEnabled = false
+
+    private val legacyUnlock = registerForActivityResult(
+        androidx.activity.result.contract.ActivityResultContracts.StartActivityForResult()
+    ) { result ->
+        if (result.resultCode == RESULT_OK) onUnlocked()
+    }
+
+    private fun onUnlocked() {
+        com.example.system.AppLock.markUnlocked()
+        locked.value = false
+    }
+
+    private fun requestUnlock() {
+        val started = com.example.system.AppLock.promptModern(this) { ok -> if (ok) runOnUiThread { onUnlocked() } }
+        if (!started) {
+            val intent = com.example.system.AppLock.legacyIntent(this)
+            if (intent != null) legacyUnlock.launch(intent) else onUnlocked()
+        }
+    }
+
+    override fun onStart() {
+        super.onStart()
+        if (lockEnabled && com.example.system.AppLock.isDeviceSecure(this) && com.example.system.AppLock.needsUnlock(true)) {
+            locked.value = true
+        }
+    }
+
+    override fun onStop() {
+        super.onStop()
+        com.example.system.AppLock.backgroundAt = System.currentTimeMillis()
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        // Настройку блокировки читаем до первого кадра, чтобы содержимое не мелькнуло без защиты.
+        val startSettings = kotlinx.coroutines.runBlocking { (application as MyAiApp).settingsRepository.getSnapshot() }
+        lockEnabled = startSettings.appLockEnabled
+        if (startSettings.secureScreen) window.addFlags(android.view.WindowManager.LayoutParams.FLAG_SECURE)
 
         // STEP 1: Configure Firebase App Check with launch Intent before any UI, ViewModel, or AI call.
         configureAppCheck(this, intent)
@@ -113,8 +153,24 @@ class MainActivity : ComponentActivity() {
             val vm: MainViewModel = viewModel()
             val settings by vm.settings.collectAsStateWithLifecycle()
 
+            androidx.compose.runtime.LaunchedEffect(settings.secureScreen) {
+                if (settings.secureScreen) window.addFlags(android.view.WindowManager.LayoutParams.FLAG_SECURE)
+                else window.clearFlags(android.view.WindowManager.LayoutParams.FLAG_SECURE)
+            }
+            androidx.compose.runtime.LaunchedEffect(settings.appLockEnabled) {
+                lockEnabled = settings.appLockEnabled
+                // Только что включили блокировку в этом сеансе: текущий вход уже считается подтверждённым.
+                if (settings.appLockEnabled && com.example.system.AppLock.unlockedAt == 0L && !locked.value) {
+                    com.example.system.AppLock.markUnlocked()
+                }
+            }
+
             MyAiTheme(themeMode = settings.themeMode) {
-                MyAiRootShell(viewModel = vm, startRoute = initialDestination)
+                if (locked.value) {
+                    com.example.ui.screens.LockGate(onUnlock = ::requestUnlock)
+                } else {
+                    MyAiRootShell(viewModel = vm, startRoute = initialDestination)
+                }
             }
         }
     }
@@ -272,8 +328,12 @@ private fun MyAiRootShell(
                             onOpenSettings = { navigateToTab(ROUTE_SETTINGS) },
                             onOpenJournal = { navController.navigate(ROUTE_JOURNAL) },
                             onOpenStudio = { navController.navigate(ROUTE_STUDIO) },
-                            onOpenAutomations = { navController.navigate(ROUTE_AUTOMATIONS) }
+                            onOpenAutomations = { navController.navigate(ROUTE_AUTOMATIONS) },
+                            onOpenSecurity = { navController.navigate(ROUTE_SECURITY) }
                         )
+                    }
+                    composable(ROUTE_SECURITY) {
+                        com.example.ui.screens.SecurityScreen(viewModel = viewModel, onBack = { navController.popBackStack() })
                     }
                     composable(ROUTE_AUTOMATIONS) {
                         com.example.ui.screens.AutomationsScreen(viewModel = viewModel, onBack = { navController.popBackStack() })

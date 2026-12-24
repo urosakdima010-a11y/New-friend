@@ -311,6 +311,65 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         )
     }
 
+    // ---------- Безопасность, диагностика, резервные копии ----------
+    private val _diagnostics = MutableStateFlow<List<com.example.system.Diagnostics.Check>>(emptyList())
+    val diagnostics: StateFlow<List<com.example.system.Diagnostics.Check>> = _diagnostics.asStateFlow()
+
+    private val _securityNotice = MutableStateFlow<String?>(null)
+    val securityNotice: StateFlow<String?> = _securityNotice.asStateFlow()
+    fun clearSecurityNotice() { _securityNotice.value = null }
+
+    fun runDiagnostics() = viewModelScope.launch {
+        val settings = settingsRepo.getSnapshot()
+        _diagnostics.value = withContext(Dispatchers.IO) {
+            com.example.system.Diagnostics.run(app, app.database, settings, NetworkMonitor.isOnline(app))
+        }
+    }
+
+    fun diagnosticsReport(): String {
+        val version = runCatching { app.packageManager.getPackageInfo(app.packageName, 0).versionName }.getOrNull() ?: "?"
+        return com.example.system.Diagnostics.report(_diagnostics.value, version)
+    }
+
+    fun setAppLock(enabled: Boolean) = viewModelScope.launch { settingsRepo.setAppLock(enabled) }
+    fun setSecureScreen(enabled: Boolean) = viewModelScope.launch { settingsRepo.setSecureScreen(enabled) }
+
+    fun exportBackup(uri: Uri, password: String) = viewModelScope.launch {
+        val result = withContext(Dispatchers.IO) {
+            runCatching {
+                val json = com.example.system.Backup.toJson(com.example.system.Backup.collect(app.database))
+                val out = if (password.isNotEmpty()) com.example.system.Backup.encrypt(json, password.toCharArray()) else json
+                app.contentResolver.openOutputStream(uri)?.use { it.write(out.toByteArray(Charsets.UTF_8)) } ?: error("Не удалось открыть файл")
+            }
+        }
+        _securityNotice.value = result.fold(
+            onSuccess = { if (password.isNotEmpty()) "Копия сохранена и зашифрована паролем" else "Копия сохранена без пароля" },
+            onFailure = { "Копия не сохранена: ${it.message}" }
+        )
+    }
+
+    fun importBackup(uri: Uri, password: String) = viewModelScope.launch {
+        val result = withContext(Dispatchers.IO) {
+            runCatching {
+                val text = app.contentResolver.openInputStream(uri)?.use { it.readBytes().toString(Charsets.UTF_8) } ?: error("Не удалось открыть файл")
+                require(text.length < 50_000_000) { "Файл слишком большой" }
+                val json = if (com.example.system.Backup.isEncrypted(text)) {
+                    require(password.isNotEmpty()) { "Копия зашифрована: введите пароль" }
+                    com.example.system.Backup.decrypt(text, password.toCharArray())
+                } else text
+                com.example.system.Backup.restore(app.database, com.example.system.Backup.parse(json))
+            }
+        }
+        result.onSuccess { (r, reminders) -> reminders.forEach { app.reminderScheduler.schedule(it) } }
+        _securityNotice.value = result.fold(
+            onSuccess = { (r, _) ->
+                "Восстановлено: памяти ${r.memory}, напоминаний ${r.reminders}, проектов ${r.projects}, сценариев ${r.automations} (выключены)." +
+                    if (r.skipped > 0) " Пропущено повторов и устаревших: ${r.skipped}." else ""
+            },
+            onFailure = { "Не восстановлено: ${it.message}" }
+        )
+    }
+
     // ---------- Автоматизации и модули ----------
     val automations: StateFlow<List<com.example.data.local.AutomationEntity>> = app.database.automationDao()
         .observeAll()
