@@ -54,6 +54,7 @@ class TaskExecutor(
 ) {
     private val offlineEngine = OfflineRuleBasedEngine()
     private val customEngine = CustomCloudProviderEngine(settingsRepository)
+    private val engineFactory = com.example.ai.AiEngineFactory(context, settingsRepository)
     private val searchClient = SecureSearchClient(settingsRepository)
     private val geminiEngine by lazy {
         FirebaseGeminiEngine(context) {
@@ -514,6 +515,8 @@ class TaskExecutor(
             val engine = when {
                 settings.offlineModeForced || settings.providerType == AiProviderType.OFFLINE_LOCAL || !NetworkMonitor.isOnline(context) -> offlineEngine
                 settings.providerType == AiProviderType.CUSTOM_OPENAI_COMPATIBLE -> customEngine
+                settings.providerType == AiProviderType.GEMINI_API ||
+                    settings.providerType == AiProviderType.ANTHROPIC_CLAUDE -> engineFactory.engineFor(settings.providerType)
                 else -> geminiEngine
             }
 

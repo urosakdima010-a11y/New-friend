@@ -16,6 +16,7 @@ import com.example.orchestrator.AIOrchestrator
 import com.example.orchestrator.AgentArtifactResult
 import com.example.orchestrator.AgentBlackboard
 import com.example.orchestrator.AgentRole
+import com.example.orchestrator.TaskCategory
 import com.example.orchestrator.AgentRunContext
 import com.example.orchestrator.OrchestratorLlmRunner
 import com.example.orchestrator.ResourceManager
@@ -343,5 +344,27 @@ class OrchestratorMultiAgentTest {
         db.agentTaskDao().updateStatus(cancelTaskId, AgentTaskStatus.CANCELLED.key)
         val cancelStatus = orchestrator.orchestrate(cancelTaskId)
         assertEquals(AgentTaskStatus.CANCELLED, cancelStatus)
+    }
+
+    @Test
+    fun routing_assignsCreativeAndProjectManagerFromTz() = runTest {
+        settingsRepo.updateOfflineForced(true)
+        val orchestrator = buildOrchestrator(llmRunner = { _, _, _, _ -> Result.success("ok") })
+
+        val creative = orchestrator.classifyAndRoute("Придумай 5 идей названия для канала")
+        assertTrue(AgentRole.CREATIVE in creative.assignedAgents)
+        assertEquals(TaskCategory.CREATIVE, creative.category)
+
+        val big = orchestrator.classifyAndRoute(
+            "Найди тренды, составь план, придумай сценарий и посчитай бюджет 120 * 3"
+        )
+        assertTrue(AgentRole.PROJECT_MANAGER in big.assignedAgents)
+        // Project Manager идёт перед Learning, после основной команды
+        assertEquals(AgentRole.LEARNING, big.assignedAgents.last())
+        assertEquals(AgentRole.PROJECT_MANAGER, big.assignedAgents[big.assignedAgents.size - 2])
+
+        val simple = orchestrator.classifyAndRoute("Привет")
+        assertTrue(AgentRole.PROJECT_MANAGER !in simple.assignedAgents)
+        assertTrue(AgentRole.CREATIVE !in simple.assignedAgents)
     }
 }

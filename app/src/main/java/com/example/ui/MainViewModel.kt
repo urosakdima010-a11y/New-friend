@@ -14,7 +14,10 @@ import com.example.agent.AutonomyLevel
 import com.example.agent.AutomationSuggestion
 import com.example.ai.AiRequest
 import com.example.ai.AiStreamEvent
+import com.example.ai.AiEngineFactory
+import com.example.ai.AnthropicClaudeEngine
 import com.example.ai.CustomCloudProviderEngine
+import com.example.ai.GeminiApiEngine
 import com.example.ai.FirebaseGeminiEngine
 import com.example.ai.NetworkMonitor
 import com.example.ai.OfflineRuleBasedEngine
@@ -44,6 +47,8 @@ import com.example.data.settings.ThemeMode
 import com.example.reminders.ReminderReceiver
 import com.example.system.AttachmentReader
 import com.example.system.DeviceActions
+import com.example.system.DeviceMonitor
+import com.example.system.DeviceSnapshot
 import com.example.voice.SpeechState
 import com.example.voice.TtsState
 import com.example.voice.VoiceManager
@@ -62,6 +67,8 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 private const val TAG = "MainViewModel"
+private const val RECENT_LOG_LIMIT = 8
+private const val JOURNAL_LOG_LIMIT = 200
 
 @OptIn(ExperimentalCoroutinesApi::class)
 class MainViewModel(application: Application) : AndroidViewModel(application) {
@@ -79,6 +86,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     private val offlineEngine = OfflineRuleBasedEngine()
     private val customCloudEngine = CustomCloudProviderEngine(settingsRepo)
+    private val engineFactory = AiEngineFactory(application, settingsRepo)
     private val searchClient = SecureSearchClient(settingsRepo)
     private val geminiEngine by lazy {
         FirebaseGeminiEngine(application) {
@@ -162,6 +170,17 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     val resourceSnapshot: StateFlow<ResourceSnapshot> = resourceManager
         .observeTodaySnapshot(settingsRepo.settingsFlow)
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), ResourceSnapshot())
+
+    val recentAgentLogs: StateFlow<List<AgentLogEntity>> = app.database.agentLogDao()
+        .observeRecent(RECENT_LOG_LIMIT)
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
+
+    val journalLogs: StateFlow<List<AgentLogEntity>> = app.database.agentLogDao()
+        .observeRecent(JOURNAL_LOG_LIMIT)
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
+
+    private val _deviceSnapshot = MutableStateFlow(DeviceSnapshot())
+    val deviceSnapshot: StateFlow<DeviceSnapshot> = _deviceSnapshot.asStateFlow()
 
     private val _automationSuggestions = MutableStateFlow<List<AutomationSuggestion>>(emptyList())
     val automationSuggestions: StateFlow<List<AutomationSuggestion>> = _automationSuggestions.asStateFlow()
@@ -404,6 +423,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 val engine = when {
                     shouldOffline -> offlineEngine
                     currentSettings.providerType == AiProviderType.CUSTOM_OPENAI_COMPATIBLE -> customCloudEngine
+                    currentSettings.providerType == AiProviderType.GEMINI_API ||
+                        currentSettings.providerType == AiProviderType.ANTHROPIC_CLAUDE -> engineFactory.engineFor(currentSettings.providerType)
                     else -> geminiEngine
                 }
 
@@ -723,6 +744,56 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    /** Сохраняет ключ (если введён) и модель для Gemini API. Пустой ключ "" удаляет сохранённый. */
+    fun saveGeminiApi(model: String, newApiKey: String?) = viewModelScope.launch {
+        if (model.isNotBlank()) settingsRepo.updateGeminiModel(model)
+        if (newApiKey != null) {
+            val ok = settingsRepo.saveGeminiApiKey(newApiKey)
+            _snackbarMessage.value = when {
+                !ok -> "Не удалось зашифровать ключ"
+                newApiKey.isBlank() -> "Ключ Gemini API удалён"
+                else -> "Ключ Gemini API сохранён"
+            }
+        } else {
+            _snackbarMessage.value = "Настройки Gemini API сохранены"
+        }
+    }
+
+    /** Сохраняет ключ (если введён) и модель для Claude. Пустой ключ "" удаляет сохранённый. */
+    fun saveAnthropic(model: String, newApiKey: String?) = viewModelScope.launch {
+        if (model.isNotBlank()) settingsRepo.updateAnthropicModel(model)
+        if (newApiKey != null) {
+            val ok = settingsRepo.saveAnthropicApiKey(newApiKey)
+            _snackbarMessage.value = when {
+                !ok -> "Не удалось зашифровать ключ"
+                newApiKey.isBlank() -> "Ключ Anthropic удалён"
+                else -> "Ключ Anthropic сохранён"
+            }
+        } else {
+            _snackbarMessage.value = "Настройки Claude сохранены"
+        }
+    }
+
+    private val _keyedTestStatus = MutableStateFlow<Pair<AiProviderType, String>?>(null)
+    val keyedTestStatus: StateFlow<Pair<AiProviderType, String>?> = _keyedTestStatus.asStateFlow()
+
+    /** Проверяет ключ: введённый сейчас или сохранённый. */
+    fun testKeyedProvider(provider: AiProviderType, model: String, typedKey: String) = viewModelScope.launch {
+        _keyedTestStatus.value = provider to "Проверяю…"
+        val result = when (provider) {
+            AiProviderType.GEMINI_API -> {
+                val key = typedKey.ifBlank { settingsRepo.readDecryptedGeminiApiKey() }
+                GeminiApiEngine(settingsRepo).testConnection(key, model)
+            }
+            AiProviderType.ANTHROPIC_CLAUDE -> {
+                val key = typedKey.ifBlank { settingsRepo.readDecryptedAnthropicApiKey() }
+                AnthropicClaudeEngine(settingsRepo).testConnection(key, model)
+            }
+            else -> Result.failure(IllegalArgumentException("Проверка не поддерживается"))
+        }
+        _keyedTestStatus.value = provider to result.fold({ it }, { "Ошибка: ${it.localizedMessage ?: "нет ответа"}" })
+    }
+
     fun saveSearchSettings(enabled: Boolean, backendUrl: String, newBearerToken: String?) {
         viewModelScope.launch {
             settingsRepo.updateSearchSettings(enabled, backendUrl)
@@ -811,6 +882,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         !online -> "Нет сети · Офлайн"
         settings.providerType == AiProviderType.CUSTOM_OPENAI_COMPATIBLE ->
             if (settings.customModelName.isNotBlank()) "API · ${settings.customModelName}" else "Свой API"
+        settings.providerType == AiProviderType.GEMINI_API ->
+            if (settings.hasGeminiApiKey) "Gemini API · ${settings.geminiPrimaryModel}" else "Gemini API · нет ключа"
+        settings.providerType == AiProviderType.ANTHROPIC_CLAUDE ->
+            if (settings.hasAnthropicApiKey) "Claude · ${settings.anthropicModel}" else "Claude · нет ключа"
         else -> "Gemini"
     }
 
@@ -827,6 +902,28 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     fun setDefaultAutonomyLevel(level: AutonomyLevel) = viewModelScope.launch {
         settingsRepo.updateAutonomyLevel(level)
         _snackbarMessage.value = "Режим автономности: ${level.titleRu}"
+    }
+
+    // --- Command Center ---
+    fun refreshDeviceSnapshot() {
+        viewModelScope.launch(Dispatchers.IO) {
+            _deviceSnapshot.value = DeviceMonitor.snapshot(app)
+        }
+    }
+
+    /** Останавливает все активные задачи агентов и их фоновые запуски. */
+    fun stopAllAgentTasks() = viewModelScope.launch {
+        val active = activeAgentTasks.value
+        if (active.isEmpty()) {
+            _snackbarMessage.value = "Активных задач нет"
+            return@launch
+        }
+        active.forEach { task ->
+            agentExecutor.cancelTask(task.id)
+            agentWorkScheduler.cancelTaskWork(task.id)
+            agentWorkScheduler.cancelRecurringTask(task.id)
+        }
+        _snackbarMessage.value = "Остановлено задач: ${active.size}"
     }
 
     fun selectAgentTask(taskId: Long?) {

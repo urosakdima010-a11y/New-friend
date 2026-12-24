@@ -54,56 +54,8 @@ class ResourceManager(
         complexity: TaskComplexity,
         isOnline: Boolean,
         snapshot: ResourceSnapshot
-    ): Triple<AiProviderType, String, List<Pair<AiProviderType, String>>> {
-        val hasCustom = settings.customEndpointUrl.isNotBlank() && settings.hasCustomApiKey
-        val forceOffline = settings.offlineModeForced ||
-            settings.providerType == AiProviderType.OFFLINE_LOCAL ||
-            !isOnline
-
-        if (forceOffline) {
-            return Triple(
-                AiProviderType.OFFLINE_LOCAL,
-                LOCAL_MODEL_NAME,
-                emptyList()
-            )
-        }
-
-        // If daily API budget is exhausted, degrade safely to local engine rather than spending more.
-        if (snapshot.budgetExceeded) {
-            return Triple(
-                AiProviderType.OFFLINE_LOCAL,
-                LOCAL_MODEL_NAME,
-                emptyList()
-            )
-        }
-
-        val chain = mutableListOf<Pair<AiProviderType, String>>()
-        val primary: Pair<AiProviderType, String> = when {
-            settings.economyMode && settings.providerType == AiProviderType.FIREBASE_GEMINI -> {
-                AiProviderType.FIREBASE_GEMINI to ECONOMY_GEMINI_MODEL
-            }
-            settings.providerType == AiProviderType.CUSTOM_OPENAI_COMPATIBLE && hasCustom -> {
-                AiProviderType.CUSTOM_OPENAI_COMPATIBLE to settings.customModelName.ifBlank { "custom-model" }
-            }
-            complexity == TaskComplexity.SIMPLE && settings.providerType == AiProviderType.FIREBASE_GEMINI -> {
-                AiProviderType.FIREBASE_GEMINI to ECONOMY_GEMINI_MODEL
-            }
-            else -> {
-                AiProviderType.FIREBASE_GEMINI to settings.geminiPrimaryModel.ifBlank { PRIMARY_GEMINI_MODEL }
-            }
-        }
-
-        // Build ordered fallback chain without duplicates.
-        if (primary != (AiProviderType.FIREBASE_GEMINI to ECONOMY_GEMINI_MODEL)) {
-            chain.add(AiProviderType.FIREBASE_GEMINI to ECONOMY_GEMINI_MODEL)
-        }
-        if (hasCustom && primary.first != AiProviderType.CUSTOM_OPENAI_COMPATIBLE) {
-            chain.add(AiProviderType.CUSTOM_OPENAI_COMPATIBLE to settings.customModelName.ifBlank { "custom-model" })
-        }
-        chain.add(AiProviderType.OFFLINE_LOCAL to LOCAL_MODEL_NAME)
-
-        return Triple(primary.first, primary.second, chain.distinct())
-    }
+    ): Triple<AiProviderType, String, List<Pair<AiProviderType, String>>> =
+        routeFor(settings, complexity, isOnline, snapshot)
 
     /**
      * Executes an LLM prompt using the primary provider and transparently falls back across
@@ -230,21 +182,110 @@ class ResourceManager(
         modelName: String,
         inputTokens: Int,
         outputTokens: Int
-    ): Double {
-        if (provider == AiProviderType.OFFLINE_LOCAL) return 0.0
-        val (inPerMillion, outPerMillion) = when {
-            modelName.contains("flash-lite", ignoreCase = true) -> 0.10 to 0.40
-            modelName.contains("hydrogen", ignoreCase = true) -> 0.60 to 2.40
-            provider == AiProviderType.CUSTOM_OPENAI_COMPATIBLE -> 0.50 to 1.50
-            else -> 0.35 to 1.20
-        }
-        return (inputTokens * inPerMillion + outputTokens * outPerMillion) / 1_000_000.0
-    }
+    ): Double = estimateCost(provider, modelName, inputTokens, outputTokens)
 
     companion object {
+        fun routeFor(
+            settings: AppSettings,
+            complexity: TaskComplexity,
+            isOnline: Boolean,
+            snapshot: ResourceSnapshot
+        ): Triple<AiProviderType, String, List<Pair<AiProviderType, String>>> {
+            val hasCustom = settings.customEndpointUrl.isNotBlank() && settings.hasCustomApiKey
+            val forceOffline = settings.offlineModeForced ||
+                settings.providerType == AiProviderType.OFFLINE_LOCAL ||
+                !isOnline
+
+            if (forceOffline) {
+                return Triple(
+                    AiProviderType.OFFLINE_LOCAL,
+                    LOCAL_MODEL_NAME,
+                    emptyList()
+                )
+            }
+
+            // If daily API budget is exhausted, degrade safely to local engine rather than spending more.
+            if (snapshot.budgetExceeded) {
+                return Triple(
+                    AiProviderType.OFFLINE_LOCAL,
+                    LOCAL_MODEL_NAME,
+                    emptyList()
+                )
+            }
+
+            val economy = settings.economyMode || complexity == TaskComplexity.SIMPLE
+            // Провайдеры с ключом пользователя, в порядке предпочтения после выбранного
+            val keyed = buildList {
+                if (settings.hasAnthropicApiKey) {
+                    add(AiProviderType.ANTHROPIC_CLAUDE to if (settings.economyMode) ECONOMY_ANTHROPIC_MODEL else settings.anthropicModel)
+                }
+                if (settings.hasGeminiApiKey) {
+                    add(AiProviderType.GEMINI_API to if (economy) ECONOMY_GEMINI_MODEL else settings.geminiPrimaryModel.ifBlank { PRIMARY_GEMINI_MODEL })
+                }
+                if (hasCustom) {
+                    add(AiProviderType.CUSTOM_OPENAI_COMPATIBLE to settings.customModelName.ifBlank { "custom-model" })
+                }
+            }
+
+            val primary: Pair<AiProviderType, String> = when {
+                settings.providerType == AiProviderType.ANTHROPIC_CLAUDE && settings.hasAnthropicApiKey ->
+                    keyed.first { it.first == AiProviderType.ANTHROPIC_CLAUDE }
+                settings.providerType == AiProviderType.GEMINI_API && settings.hasGeminiApiKey ->
+                    keyed.first { it.first == AiProviderType.GEMINI_API }
+                settings.providerType == AiProviderType.CUSTOM_OPENAI_COMPATIBLE && hasCustom ->
+                    keyed.first { it.first == AiProviderType.CUSTOM_OPENAI_COMPATIBLE }
+                settings.providerType == AiProviderType.FIREBASE_GEMINI && economy ->
+                    AiProviderType.FIREBASE_GEMINI to ECONOMY_GEMINI_MODEL
+                settings.providerType == AiProviderType.FIREBASE_GEMINI ->
+                    AiProviderType.FIREBASE_GEMINI to settings.geminiPrimaryModel.ifBlank { PRIMARY_GEMINI_MODEL }
+                // Выбран провайдер с ключом, но ключа нет: берём первый настроенный
+                keyed.isNotEmpty() -> keyed.first()
+                else -> AiProviderType.FIREBASE_GEMINI to settings.geminiPrimaryModel.ifBlank { PRIMARY_GEMINI_MODEL }
+            }
+
+            // Резервная цепочка без повторов: другие ключи → Firebase (если ключей нет или он основной) → офлайн
+            val chain = mutableListOf<Pair<AiProviderType, String>>()
+            keyed.filter { it.first != primary.first }.forEach { chain.add(it) }
+            if (keyed.isEmpty() || primary.first == AiProviderType.FIREBASE_GEMINI) {
+                if (primary != (AiProviderType.FIREBASE_GEMINI to ECONOMY_GEMINI_MODEL)) {
+                    chain.add(AiProviderType.FIREBASE_GEMINI to ECONOMY_GEMINI_MODEL)
+                }
+            }
+            chain.add(AiProviderType.OFFLINE_LOCAL to LOCAL_MODEL_NAME)
+
+            return Triple(primary.first, primary.second, chain.distinct())
+        }
+
+        fun estimateCost(
+            provider: AiProviderType,
+            modelName: String,
+            inputTokens: Int,
+            outputTokens: Int
+        ): Double {
+            if (provider == AiProviderType.OFFLINE_LOCAL) return 0.0
+            val (inPerMillion, outPerMillion) = when {
+                // Цены Anthropic за 1 млн токенов (вход / выход)
+                modelName.startsWith("claude-fable-5-2") -> 8.0 to 40.0
+                modelName.startsWith("claude-fable-5") -> 10.0 to 50.0
+                modelName.startsWith("claude-opus-5-6") || modelName.startsWith("claude-opus-5-5") -> 4.0 to 20.0
+                modelName.startsWith("claude-opus") -> 5.0 to 25.0
+                modelName.startsWith("claude-sonnet-4") -> 3.0 to 15.0
+                modelName.startsWith("claude-sonnet") -> 2.0 to 10.0
+                modelName.startsWith("claude-haiku-5") -> 0.10 to 0.50
+                modelName.startsWith("claude-haiku") -> 1.0 to 5.0
+                modelName.contains("flash-lite", ignoreCase = true) -> 0.10 to 0.40
+                modelName.contains("hydrogen", ignoreCase = true) -> 0.60 to 2.40
+                provider == AiProviderType.CUSTOM_OPENAI_COMPATIBLE -> 0.50 to 1.50
+                else -> 0.35 to 1.20
+            }
+            return (inputTokens * inPerMillion + outputTokens * outPerMillion) / 1_000_000.0
+        }
+
         const val PRIMARY_GEMINI_MODEL = "gemini-4-hydrogen"
         const val ECONOMY_GEMINI_MODEL = "gemini-3.5-flash-lite"
         const val LOCAL_MODEL_NAME = "offline-local-v1"
+        /** Экономная модель Claude: включается только экономным режимом пользователя. */
+        const val ECONOMY_ANTHROPIC_MODEL = "claude-haiku-5-5"
 
         fun startOfTodayMillis(): Long {
             val cal = Calendar.getInstance()

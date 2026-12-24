@@ -39,12 +39,25 @@ enum class AiProviderType(val key: String, val titleRu: String, val subtitleRu: 
         "Свой облачный провайдер",
         "OpenAI-совместимый HTTPS endpoint с вашим ключом"
     ),
+    GEMINI_API(
+        "gemini_api",
+        "Gemini API (ключ Google)",
+        "Gemini по вашему API-ключу из Google AI Studio, без Firebase"
+    ),
+    ANTHROPIC_CLAUDE(
+        "anthropic_claude",
+        "Claude (ключ Anthropic)",
+        "Модели Claude по вашему API-ключу Anthropic"
+    ),
     OFFLINE_LOCAL(
         "offline_local",
         "Офлайн-режим",
         "Локальный движок (готово к подключению on-device LLM)"
     )
 }
+
+/** Модель Claude по умолчанию; пользователь может указать другую в настройках. */
+const val DEFAULT_ANTHROPIC_MODEL = "claude-opus-5-6"
 
 data class AppSettings(
     val language: AppLanguage = AppLanguage.RUSSIAN,
@@ -55,6 +68,11 @@ data class AppSettings(
     val customModelName: String = "",
     val hasCustomApiKey: Boolean = false,
     val customApiKeyMasked: String = "",
+    val hasGeminiApiKey: Boolean = false,
+    val geminiApiKeyMasked: String = "",
+    val hasAnthropicApiKey: Boolean = false,
+    val anthropicApiKeyMasked: String = "",
+    val anthropicModel: String = DEFAULT_ANTHROPIC_MODEL,
     val offlineModeForced: Boolean = false,
     val searchEnabled: Boolean = false,
     val searchBackendUrl: String = "",
@@ -86,6 +104,11 @@ class SettingsRepository(private val context: Context) {
         val CUSTOM_MODEL = stringPreferencesKey("custom_model")
         val CUSTOM_API_KEY_ENC = stringPreferencesKey("custom_api_key_enc")
         val CUSTOM_API_KEY_MASK = stringPreferencesKey("custom_api_key_mask")
+        val GEMINI_API_KEY_ENC = stringPreferencesKey("gemini_api_key_enc")
+        val GEMINI_API_KEY_MASK = stringPreferencesKey("gemini_api_key_mask")
+        val ANTHROPIC_API_KEY_ENC = stringPreferencesKey("anthropic_api_key_enc")
+        val ANTHROPIC_API_KEY_MASK = stringPreferencesKey("anthropic_api_key_mask")
+        val ANTHROPIC_MODEL = stringPreferencesKey("anthropic_model")
         val OFFLINE_FORCED = booleanPreferencesKey("offline_forced")
         val SEARCH_ENABLED = booleanPreferencesKey("search_enabled")
         val SEARCH_BACKEND_URL = stringPreferencesKey("search_backend_url")
@@ -123,6 +146,11 @@ class SettingsRepository(private val context: Context) {
             customModelName = prefs[Keys.CUSTOM_MODEL].orEmpty(),
             hasCustomApiKey = encCustom.isNotBlank(),
             customApiKeyMasked = prefs[Keys.CUSTOM_API_KEY_MASK].orEmpty(),
+            hasGeminiApiKey = prefs[Keys.GEMINI_API_KEY_ENC].orEmpty().isNotBlank(),
+            geminiApiKeyMasked = prefs[Keys.GEMINI_API_KEY_MASK].orEmpty(),
+            hasAnthropicApiKey = prefs[Keys.ANTHROPIC_API_KEY_ENC].orEmpty().isNotBlank(),
+            anthropicApiKeyMasked = prefs[Keys.ANTHROPIC_API_KEY_MASK].orEmpty(),
+            anthropicModel = prefs[Keys.ANTHROPIC_MODEL]?.takeIf { it.isNotBlank() } ?: DEFAULT_ANTHROPIC_MODEL,
             offlineModeForced = prefs[Keys.OFFLINE_FORCED] ?: false,
             searchEnabled = prefs[Keys.SEARCH_ENABLED] ?: false,
             searchBackendUrl = prefs[Keys.SEARCH_BACKEND_URL].orEmpty(),
@@ -189,6 +217,45 @@ class SettingsRepository(private val context: Context) {
         context.myAiDataStore.edit {
             it[Keys.CUSTOM_API_KEY_ENC] = encrypted
             it[Keys.CUSTOM_API_KEY_MASK] = masked
+        }
+        return true
+    }
+
+    /** Ключ Gemini API (Google AI Studio). Пустая строка удаляет ключ. */
+    suspend fun saveGeminiApiKey(plainKey: String): Boolean =
+        saveEncrypted(Keys.GEMINI_API_KEY_ENC, Keys.GEMINI_API_KEY_MASK, plainKey)
+
+    suspend fun readDecryptedGeminiApiKey(): String =
+        SecureKeyStore.decrypt(context.myAiDataStore.data.first()[Keys.GEMINI_API_KEY_ENC].orEmpty())
+
+    /** Ключ Anthropic API. Пустая строка удаляет ключ. */
+    suspend fun saveAnthropicApiKey(plainKey: String): Boolean =
+        saveEncrypted(Keys.ANTHROPIC_API_KEY_ENC, Keys.ANTHROPIC_API_KEY_MASK, plainKey)
+
+    suspend fun readDecryptedAnthropicApiKey(): String =
+        SecureKeyStore.decrypt(context.myAiDataStore.data.first()[Keys.ANTHROPIC_API_KEY_ENC].orEmpty())
+
+    suspend fun updateAnthropicModel(model: String) {
+        context.myAiDataStore.edit { it[Keys.ANTHROPIC_MODEL] = model.trim() }
+    }
+
+    private suspend fun saveEncrypted(
+        encKey: androidx.datastore.preferences.core.Preferences.Key<String>,
+        maskKey: androidx.datastore.preferences.core.Preferences.Key<String>,
+        plainKey: String
+    ): Boolean {
+        val trimmed = plainKey.trim()
+        if (trimmed.isEmpty()) {
+            context.myAiDataStore.edit {
+                it.remove(encKey)
+                it.remove(maskKey)
+            }
+            return true
+        }
+        val encrypted = SecureKeyStore.encrypt(trimmed) ?: return false
+        context.myAiDataStore.edit {
+            it[encKey] = encrypted
+            it[maskKey] = SecureKeyStore.maskKey(trimmed)
         }
         return true
     }

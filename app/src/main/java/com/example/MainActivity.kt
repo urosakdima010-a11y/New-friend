@@ -17,14 +17,14 @@ import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.ChatBubble
+import androidx.compose.material.icons.filled.Dashboard
 import androidx.compose.material.icons.filled.NotificationsActive
 import androidx.compose.material.icons.filled.Psychology
-import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.outlined.AutoAwesome
 import androidx.compose.material.icons.outlined.ChatBubbleOutline
+import androidx.compose.material.icons.outlined.Dashboard
 import androidx.compose.material.icons.outlined.NotificationsActive
 import androidx.compose.material.icons.outlined.Psychology
-import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material3.Badge
 import androidx.compose.material3.BadgedBox
 import androidx.compose.material3.Icon
@@ -58,16 +58,20 @@ import com.example.core.configureAppCheck
 import com.example.ui.MainViewModel
 import com.example.ui.screens.AgentScreen
 import com.example.ui.screens.ChatScreen
+import com.example.ui.screens.CommandCenterScreen
+import com.example.ui.screens.JournalScreen
 import com.example.ui.screens.MemoryScreen
 import com.example.ui.screens.RemindersScreen
 import com.example.ui.screens.SettingsScreen
 import com.example.ui.theme.MyAiTheme
 
+const val ROUTE_HOME = "home"
 const val ROUTE_CHAT = "chat"
 const val ROUTE_AGENT = "agent"
 const val ROUTE_MEMORY = "memory"
 const val ROUTE_REMINDERS = "reminders"
 const val ROUTE_SETTINGS = "settings"
+const val ROUTE_JOURNAL = "journal"
 
 private data class NavTab(
     val route: String,
@@ -77,12 +81,13 @@ private data class NavTab(
     val testTag: String
 )
 
+// Настройки открываются из Command Center и чата, поэтому в нижней панели пять вкладок.
 private val navTabs = listOf(
+    NavTab(ROUTE_HOME, R.string.nav_home, Icons.Filled.Dashboard, Icons.Outlined.Dashboard, "nav_home"),
     NavTab(ROUTE_CHAT, R.string.nav_chat, Icons.Filled.ChatBubble, Icons.Outlined.ChatBubbleOutline, "nav_chat"),
     NavTab(ROUTE_AGENT, R.string.nav_agent, Icons.Filled.AutoAwesome, Icons.Outlined.AutoAwesome, "nav_agent"),
     NavTab(ROUTE_MEMORY, R.string.nav_memory, Icons.Filled.Psychology, Icons.Outlined.Psychology, "nav_memory"),
-    NavTab(ROUTE_REMINDERS, R.string.nav_reminders, Icons.Filled.NotificationsActive, Icons.Outlined.NotificationsActive, "nav_reminders"),
-    NavTab(ROUTE_SETTINGS, R.string.nav_settings, Icons.Filled.Settings, Icons.Outlined.Settings, "nav_settings")
+    NavTab(ROUTE_REMINDERS, R.string.nav_reminders, Icons.Filled.NotificationsActive, Icons.Outlined.NotificationsActive, "nav_reminders")
 )
 
 class MainActivity : ComponentActivity() {
@@ -98,7 +103,8 @@ class MainActivity : ComponentActivity() {
             "reminders" -> ROUTE_REMINDERS
             "memory" -> ROUTE_MEMORY
             "settings" -> ROUTE_SETTINGS
-            else -> ROUTE_CHAT
+            "chat" -> ROUTE_CHAT
+            else -> ROUTE_HOME
         }
 
         setContent {
@@ -254,6 +260,20 @@ private fun MyAiRootShell(
                     startDestination = startRoute,
                     modifier = Modifier.weight(1f).fillMaxSize()
                 ) {
+                    composable(ROUTE_HOME) {
+                        CommandCenterScreen(
+                            viewModel = viewModel,
+                            onOpenChat = { navigateToTab(ROUTE_CHAT) },
+                            onOpenAgents = { navigateToTab(ROUTE_AGENT) },
+                            onOpenMemory = { navigateToTab(ROUTE_MEMORY) },
+                            onOpenTasks = { navigateToTab(ROUTE_REMINDERS) },
+                            onOpenSettings = { navigateToTab(ROUTE_SETTINGS) },
+                            onOpenJournal = { navController.navigate(ROUTE_JOURNAL) }
+                        )
+                    }
+                    composable(ROUTE_JOURNAL) {
+                        JournalScreen(viewModel = viewModel, onBack = { navController.popBackStack() })
+                    }
                     composable(ROUTE_CHAT) {
                         ChatScreen(
                             viewModel = viewModel,

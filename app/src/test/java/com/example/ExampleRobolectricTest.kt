@@ -4,6 +4,8 @@ import android.content.Context
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.assertIsEnabled
+import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTextInput
@@ -82,6 +84,10 @@ class ExampleRobolectricTest {
     @Test
     fun mainFlow_navigationAndOfflineMathChatWork() {
         composeTestRule.waitForIdle()
+        // My AI 2.0 открывается на Command Center
+        composeTestRule.onNodeWithText("Command Center").assertIsDisplayed()
+        composeTestRule.onNodeWithTag("nav_chat").performClick()
+        composeTestRule.waitForIdle()
         composeTestRule.onNodeWithTag("chip_offline_mode").assertIsDisplayed().performClick()
         composeTestRule.onNodeWithTag("chat_input_field").performTextInput("15 * 4 + 2")
         composeTestRule.onNodeWithTag("send_message_button").performClick()
@@ -95,7 +101,9 @@ class ExampleRobolectricTest {
         composeTestRule.waitForIdle()
         composeTestRule.onNodeWithText("Задачи и действия").assertIsDisplayed()
 
-        composeTestRule.onNodeWithTag("nav_settings").performClick()
+        composeTestRule.onNodeWithTag("nav_home").performClick()
+        composeTestRule.waitForIdle()
+        composeTestRule.onNodeWithTag("cc_open_settings").performClick()
         composeTestRule.waitForIdle()
         composeTestRule.onNodeWithText("Интерфейс и язык").assertIsDisplayed()
     }
@@ -114,5 +122,16 @@ class ExampleRobolectricTest {
 
         val action = PendingAction(ActionKind.OPEN_SETTING, "Wi-Fi", "desc", "wifi", null, "pending")
         assertEquals(action, ChatJsonCodec.decodePendingAction(ChatJsonCodec.encodePendingAction(action)))
+    }
+
+    @Test
+    fun commandCenter_sendsCommandToChat() {
+        composeTestRule.waitForIdle()
+        composeTestRule.onNodeWithTag("command_center_screen").assertIsDisplayed()
+        composeTestRule.onNodeWithTag("cc_input").performScrollTo().performTextInput("2 + 2")
+        composeTestRule.waitForIdle()
+        composeTestRule.onNodeWithTag("cc_send_chat").performScrollTo().assertIsEnabled().performClick()
+        composeTestRule.waitForIdle()
+        composeTestRule.onNodeWithTag("chat_input_field").assertIsDisplayed()
     }
 }

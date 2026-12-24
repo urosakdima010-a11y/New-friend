@@ -28,7 +28,8 @@ object SelfVerifier {
         val contradictions = mutableListOf<String>()
         val retryAgents = linkedSetOf<AgentRole>()
 
-        val checkableAgents = assignedAgents.filter { it != AgentRole.LEARNING && it != AgentRole.ORCHESTRATOR }
+        // Финальные агенты (Project Manager, Learning) запускаются после самопроверки
+        val checkableAgents = assignedAgents.filter { it !in AgentRole.FINALIZERS && it != AgentRole.ORCHESTRATOR }
 
         // 1. Completeness across every assigned specialist agent
         checkableAgents.forEach { role ->

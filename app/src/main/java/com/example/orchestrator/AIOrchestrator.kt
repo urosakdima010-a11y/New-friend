@@ -10,6 +10,7 @@ import com.example.agent.SkillsManager
 import com.example.agent.TaskPlanner
 import com.example.ai.AiRequest
 import com.example.ai.AiStreamEvent
+import com.example.ai.AiEngineFactory
 import com.example.ai.CustomCloudProviderEngine
 import com.example.ai.FirebaseGeminiEngine
 import com.example.ai.IntentActionParser
@@ -64,6 +65,7 @@ class AIOrchestrator(
     private val searchClient = SecureSearchClient(settingsRepository)
     private val offlineEngine = OfflineRuleBasedEngine()
     private val customEngine = CustomCloudProviderEngine(settingsRepository)
+    private val engineFactory = AiEngineFactory(context, settingsRepository)
     private val geminiEngine by lazy {
         FirebaseGeminiEngine(context) { "gemini-4-hydrogen" }
     }
@@ -73,6 +75,8 @@ class AIOrchestrator(
         AgentRole.PLANNING to PlanningAgent(),
         AgentRole.RESEARCH to ResearchAgent(),
         AgentRole.CODING to CodingAgent(),
+        AgentRole.CREATIVE to CreativeAgent(),
+        AgentRole.PROJECT_MANAGER to ProjectManagerAgent(),
         AgentRole.SECURITY to SecurityAgent(),
         AgentRole.ANDROID to AndroidAgent(),
         AgentRole.LEARNING to LearningAgent()
@@ -82,7 +86,7 @@ class AIOrchestrator(
         val engine = when (provider) {
             AiProviderType.OFFLINE_LOCAL -> offlineEngine
             AiProviderType.CUSTOM_OPENAI_COMPATIBLE -> customEngine
-            AiProviderType.FIREBASE_GEMINI -> FirebaseGeminiEngine(context) { modelName }
+            else -> engineFactory.engineFor(provider, modelName)
         }
         var output = ""
         var err: String? = null
@@ -125,6 +129,7 @@ class AIOrchestrator(
         val detectedIntent = IntentActionParser.detect(goal)
         val wantsAndroid = detectedIntent != null || Regex("(напомни|будильник|wi-fi|вайфай|настройк|открой|запусти|приложени|переведи деньг|удали все|отправь сообщен)").containsMatchIn(lower)
         val wantsPlanning = Regex("(план|этап|расписан|шаг|стратег|организуй|составь|подготовь)").containsMatchIn(lower)
+        val wantsCreative = Regex("(придумай|иде[яи]|креатив|дизайн|сценари|слоган|назван|логотип|сюжет|стих|сочини|вдохнов|оформлен)").containsMatchIn(lower)
 
         val requiredTools = linkedSetOf<AgentTool>()
         if (wantsMemory) requiredTools.add(AgentTool.MEMORY_READ)
@@ -144,16 +149,17 @@ class AIOrchestrator(
         }
         if (requiredTools.isEmpty()) requiredTools.add(AgentTool.AI_REASONING)
 
-        val signalCount = listOf(wantsMemory, wantsResearch, wantsCoding, wantsAndroid, wantsPlanning).count { it }
+        val signalCount = listOf(wantsMemory, wantsResearch, wantsCoding, wantsAndroid, wantsPlanning, wantsCreative).count { it }
         val complexity = when {
             signalCount >= 3 || goal.length > 140 -> TaskComplexity.COMPLEX
-            signalCount == 2 || wantsResearch || wantsCoding || wantsAndroid -> TaskComplexity.MEDIUM
+            signalCount == 2 || wantsResearch || wantsCoding || wantsAndroid || wantsCreative -> TaskComplexity.MEDIUM
             else -> TaskComplexity.SIMPLE
         }
 
         val category = when {
             signalCount >= 2 -> TaskCategory.MULTI_AGENT_COMPLEX
             wantsCoding -> TaskCategory.CODING
+            wantsCreative -> TaskCategory.CREATIVE
             wantsResearch -> TaskCategory.RESEARCH
             wantsAndroid -> TaskCategory.DEVICE_ACTION
             wantsPlanning -> TaskCategory.PLANNING
@@ -167,10 +173,13 @@ class AIOrchestrator(
         agents.add(AgentRole.PLANNING)
         if (wantsResearch || complexity == TaskComplexity.COMPLEX) agents.add(AgentRole.RESEARCH)
         if (wantsCoding || complexity == TaskComplexity.COMPLEX) agents.add(AgentRole.CODING)
+        if (wantsCreative) agents.add(AgentRole.CREATIVE)
         if (wantsAndroid || complexity == TaskComplexity.COMPLEX) {
             agents.add(AgentRole.SECURITY)
             agents.add(AgentRole.ANDROID)
         }
+        // Project Manager сводит работу, когда в задаче участвует большая команда
+        if (complexity == TaskComplexity.COMPLEX || agents.size >= 4) agents.add(AgentRole.PROJECT_MANAGER)
         agents.add(AgentRole.LEARNING)
 
         val (primaryProvider, primaryModel, fallbacks) = resourceManager.selectProviderAndFallbacks(
@@ -331,7 +340,7 @@ class AIOrchestrator(
             .filterValues { it.status == AgentStepStatus.SKIPPED.key }
             .keys
         routing.assignedAgents
-            .filter { it != AgentRole.LEARNING }
+            .filter { it !in AgentRole.FINALIZERS }
             .filter { it !in completedBefore && it !in skippedRoles }
             .forEach { workQueue.addLast(it) }
 
@@ -560,47 +569,49 @@ class AIOrchestrator(
             }
         }
 
-        // Run Learning Agent if assigned and not cancelled/stopped by loop guard
-        if (AgentRole.LEARNING in routing.assignedAgents && lastStopReason != StopReason.LOOP_GUARD) {
-            val learningStep = stepsByRole[AgentRole.LEARNING]
-            learningStep?.let { stepDao.update(it.copy(status = AgentStepStatus.RUNNING.key, startedAt = System.currentTimeMillis())) }
-            val stepCtx = AgentRunContext(
-                context = context,
-                settings = settings,
-                routing = routing,
-                memoryManager = memoryManager,
-                skillsManager = skillsManager,
-                taskPlanner = taskPlanner,
-                reminderDao = reminderDao,
-                reminderScheduler = reminderScheduler,
-                searchClient = searchClient,
-                resourceManager = resourceManager,
-                llmRunner = runner,
-                toolOverride = toolOverride
-            )
-            val learningAgent = agentOverrides[AgentRole.LEARNING] ?: defaultAgents.getValue(AgentRole.LEARNING)
-            val learnRes = learningAgent.execute(stepCtx, blackboard)
-            blackboard.putAgentResult(learnRes)
-            publishMessage(
-                blackboard,
-                from = AgentRole.LEARNING,
-                to = AgentRole.ORCHESTRATOR,
-                type = learnRes.messageType,
-                artifactKey = learnRes.artifactKey,
-                summary = learnRes.summary,
-                payload = learnRes.payload
-            )
-            learningStep?.let {
-                stepDao.update(
-                    it.copy(
-                        status = AgentStepStatus.COMPLETED.key,
-                        outputText = learnRes.payload,
-                        validationNote = learnRes.summary,
-                        completedAt = System.currentTimeMillis()
-                    )
+        // Финальные агенты (Project Manager, затем Learning) — после самопроверки, если не сработала защита цикла
+        if (lastStopReason != StopReason.LOOP_GUARD) {
+            AgentRole.FINALIZERS.filter { it in routing.assignedAgents }.forEach { role ->
+                val finalStep = stepsByRole[role]
+                finalStep?.let { stepDao.update(it.copy(status = AgentStepStatus.RUNNING.key, startedAt = System.currentTimeMillis())) }
+                val stepCtx = AgentRunContext(
+                    context = context,
+                    settings = settings,
+                    routing = routing,
+                    memoryManager = memoryManager,
+                    skillsManager = skillsManager,
+                    taskPlanner = taskPlanner,
+                    reminderDao = reminderDao,
+                    reminderScheduler = reminderScheduler,
+                    searchClient = searchClient,
+                    resourceManager = resourceManager,
+                    llmRunner = runner,
+                    toolOverride = toolOverride
                 )
+                val finalAgent = agentOverrides[role] ?: defaultAgents.getValue(role)
+                val res = finalAgent.execute(stepCtx, blackboard)
+                blackboard.putAgentResult(res)
+                publishMessage(
+                    blackboard,
+                    from = role,
+                    to = AgentRole.ORCHESTRATOR,
+                    type = res.messageType,
+                    artifactKey = res.artifactKey,
+                    summary = res.summary,
+                    payload = res.payload
+                )
+                finalStep?.let {
+                    stepDao.update(
+                        it.copy(
+                            status = if (res.success) AgentStepStatus.COMPLETED.key else AgentStepStatus.FAILED.key,
+                            outputText = res.payload,
+                            validationNote = res.summary,
+                            completedAt = System.currentTimeMillis()
+                        )
+                    )
+                }
+                log(taskId, if (role == AgentRole.LEARNING) "LEARNING" else "CHECK", res.summary)
             }
-            log(taskId, "LEARNING", learnRes.summary)
         }
 
         val finalVerification = blackboard.lastVerification ?: SelfVerifier.verify(
@@ -719,6 +730,9 @@ class AIOrchestrator(
             append("\nЗамечания и противоречия:\n")
             check.contradictions.forEach { append("⚠ $it\n") }
         }
+        blackboard.getAgentResult(AgentRole.PROJECT_MANAGER)?.takeIf { it.success }?.let { pm ->
+            append("\n").append(pm.payload).append("\n")
+        }
 
         append(
             "\nРесурсы: время ${blackboard.totalDurationMs} мс · " +
@@ -739,6 +753,8 @@ class AIOrchestrator(
         AgentRole.PLANNING -> "Строит пошаговый план с учётом памяти и навыков."
         AgentRole.RESEARCH -> "Ищет информацию или честно анализирует локальный контекст."
         AgentRole.CODING -> "Выполняет расчёты и формирует проверенный код/решение."
+        AgentRole.CREATIVE -> "Предлагает идеи, тексты, сценарии и визуальные решения."
+        AgentRole.PROJECT_MANAGER -> "Сводит работу команды: что готово, что осталось, следующие шаги."
         AgentRole.SECURITY -> "Проверяет действия на безопасность и необходимость подтверждения."
         AgentRole.ANDROID -> "Выполняет разрешённые действия на устройстве после одобрения."
         AgentRole.LEARNING -> "Сохраняет уроки опыта и ищет повторяющиеся задачи."
@@ -750,6 +766,8 @@ class AIOrchestrator(
         AgentRole.PLANNING -> AgentTool.AI_REASONING
         AgentRole.RESEARCH -> AgentTool.WEB_SEARCH
         AgentRole.CODING -> AgentTool.MATH_CALCULATE
+        AgentRole.CREATIVE -> AgentTool.AI_REASONING
+        AgentRole.PROJECT_MANAGER -> AgentTool.AI_REASONING
         AgentRole.SECURITY -> AgentTool.SECURITY_CHANGE
         AgentRole.ANDROID -> AgentTool.OPEN_SETTING
         AgentRole.LEARNING -> AgentTool.MEMORY_SAVE
