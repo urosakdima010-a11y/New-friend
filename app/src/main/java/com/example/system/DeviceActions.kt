@@ -116,6 +116,25 @@ object DeviceActions {
         context.startActivity(fallback)
     }
 
+    /**
+     * Открывает системный календарь с заполненным событием. Пользователь сам сохраняет его там,
+     * поэтому разрешение на календарь не требуется.
+     */
+    fun insertCalendarEvent(context: Context, title: String, beginMillis: Long, durationMinutes: Int = 60): Result<Unit> =
+        runCatching {
+            val intent = Intent(Intent.ACTION_INSERT)
+                .setData(android.provider.CalendarContract.Events.CONTENT_URI)
+                .putExtra(android.provider.CalendarContract.EXTRA_EVENT_BEGIN_TIME, beginMillis)
+                .putExtra(android.provider.CalendarContract.EXTRA_EVENT_END_TIME, beginMillis + durationMinutes * 60_000L)
+                .putExtra(android.provider.CalendarContract.Events.TITLE, title)
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            try {
+                context.startActivity(intent)
+            } catch (e: android.content.ActivityNotFoundException) {
+                throw IllegalStateException("На телефоне нет приложения календаря")
+            }
+        }
+
     fun openExternalUrl(context: Context, url: String): Result<Unit> = runCatching {
         require(url.startsWith("https://") || url.startsWith("http://")) { "Неподдерживаемый адрес ссылки" }
         val intent = Intent(Intent.ACTION_VIEW, Uri.parse(url)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)

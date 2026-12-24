@@ -343,6 +343,25 @@ class TaskPlanner(
                     isSensitive = true
                 )
             )
+            ActionKind.CREATE_NOTE -> steps.add(
+                PlannedStep(
+                    title = "Сохранение заметки",
+                    description = "Записать заметку: «${detected.payload}».",
+                    tool = AgentTool.MEMORY_SAVE,
+                    inputPayload = detected.payload,
+                    expectedCheck = "Заметка сохранена в Room DB"
+                )
+            )
+            ActionKind.CREATE_CALENDAR_EVENT -> steps.add(
+                PlannedStep(
+                    title = "Событие в календаре «${detected.title}»",
+                    description = "Открыть системный календарь с заполненным событием; сохраняет пользователь.",
+                    tool = AgentTool.CREATE_CALENDAR_EVENT,
+                    inputPayload = goal,
+                    expectedCheck = "Подтверждение пользователя",
+                    isSensitive = true
+                )
+            )
             null -> {}
         }
 

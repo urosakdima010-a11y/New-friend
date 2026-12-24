@@ -22,7 +22,9 @@ enum class ActionKind(val key: String) {
     CREATE_REMINDER("create_reminder"),
     OPEN_APP("open_app"),
     OPEN_SETTING("open_setting"),
-    PROPOSE_MEMORY("propose_memory")
+    PROPOSE_MEMORY("propose_memory"),
+    CREATE_CALENDAR_EVENT("create_calendar_event"),
+    CREATE_NOTE("create_note")
 }
 
 data class PendingAction(

@@ -63,6 +63,7 @@ enum class AgentTool(
     SKILL_RUN("skill_run", "Запуск навыка", false),
     OPEN_APP("open_app", "Запуск приложения", true),
     OPEN_SETTING("open_setting", "Системные настройки", true),
+    CREATE_CALENDAR_EVENT("create_calendar_event", "Событие в календаре", true),
     SEND_MESSAGE("send_message", "Отправка сообщения", true),
     FINANCIAL_OP("financial_op", "Финансовая операция", true),
     DELETE_DATA("delete_data", "Удаление данных", true),

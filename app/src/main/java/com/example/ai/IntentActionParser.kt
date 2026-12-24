@@ -21,6 +21,8 @@ object IntentActionParser {
         val lower = text.lowercase(Locale.getDefault())
 
         detectMemoryProposal(text, lower)?.let { return it }
+        detectNoteProposal(text, lower)?.let { return it }
+        detectCalendarProposal(text, lower)?.let { return it }
         detectReminderProposal(text, lower)?.let { return it }
         detectSettingProposal(lower)?.let { return it }
         detectAppProposal(lower)?.let { return it }
@@ -45,6 +47,84 @@ object IntentActionParser {
             detail = fact,
             payload = fact
         )
+    }
+
+    private val NOTE_PREFIXES = listOf(
+        "заметка:", "заметка ", "запиши заметку:", "запиши заметку", "создай заметку:", "создай заметку",
+        "сделай заметку:", "сделай заметку", "новая заметка:", "новая заметка"
+    )
+
+    private fun detectNoteProposal(text: String, lower: String): PendingAction? {
+        val matched = NOTE_PREFIXES.firstOrNull { lower.startsWith(it) } ?: return null
+        val body = text.substring(matched.length).trim().trim(':', '-', ',').trim()
+        if (body.length < 2) return null
+        return PendingAction(
+            kind = ActionKind.CREATE_NOTE,
+            title = "Сохранить заметку",
+            detail = body,
+            payload = body
+        )
+    }
+
+    private val CALENDAR_PREFIX = Regex(
+        "^(добавь в календарь|запиши в календарь|внеси в календарь|создай событие|добавь событие|запланируй встречу|запланируй)\\s*",
+        RegexOption.IGNORE_CASE
+    )
+
+    private fun detectCalendarProposal(text: String, lower: String): PendingAction? {
+        if (!CALENDAR_PREFIX.containsMatchIn(lower)) return null
+        val start = resolveTime(lower)
+        var title = text
+            .replace(CALENDAR_PREFIX, "")
+            .replace(MINUTES_REGEX, "")
+            .replace(HOURS_REGEX, "")
+            .replace(TIME_REGEX, "")
+            .replace(Regex("\\b(завтра|сегодня|пожалуйста|на)\\b", RegexOption.IGNORE_CASE), "")
+            .replace(Regex("\\s+"), " ")
+            .trim()
+            .trim(',', ':', '-')
+            .trim()
+        if (title.isBlank()) title = "Событие"
+        title = title.replaceFirstChar { if (it.isLowerCase()) it.titlecase(Locale.getDefault()) else it.toString() }
+        val fmt = SimpleDateFormat("dd.MM.yyyy HH:mm", Locale.getDefault())
+        return PendingAction(
+            kind = ActionKind.CREATE_CALENDAR_EVENT,
+            title = title,
+            detail = "Начало: ${fmt.format(Date(start))}, 1 час. Событие откроется в календаре для проверки.",
+            payload = title,
+            triggerAtMillis = start
+        )
+    }
+
+    /** Время из фразы: «через N минут/часов», «завтра», «в 15:30». По умолчанию — через час. */
+    fun resolveTime(lower: String, now: Long = System.currentTimeMillis()): Long {
+        val cal = Calendar.getInstance().apply { timeInMillis = now }
+        val minMatch = MINUTES_REGEX.find(lower)
+        val hrMatch = HOURS_REGEX.find(lower)
+        val timeMatch = TIME_REGEX.find(lower)
+        var matched = false
+        if (minMatch != null) {
+            cal.add(Calendar.MINUTE, (minMatch.groupValues[1].toIntOrNull() ?: 10).coerceAtLeast(1))
+            matched = true
+        } else if (hrMatch != null) {
+            cal.add(Calendar.HOUR_OF_DAY, (hrMatch.groupValues[1].toIntOrNull() ?: 1).coerceAtLeast(1))
+            matched = true
+        } else {
+            if (lower.contains("завтра")) {
+                cal.add(Calendar.DAY_OF_YEAR, 1)
+                matched = true
+            }
+            if (timeMatch != null) {
+                cal.set(Calendar.HOUR_OF_DAY, (timeMatch.groupValues[1].toIntOrNull() ?: 9).coerceIn(0, 23))
+                cal.set(Calendar.MINUTE, (timeMatch.groupValues[2].toIntOrNull() ?: 0).coerceIn(0, 59))
+                cal.set(Calendar.SECOND, 0)
+                cal.set(Calendar.MILLISECOND, 0)
+                if (cal.timeInMillis <= now) cal.add(Calendar.DAY_OF_YEAR, 1)
+                matched = true
+            }
+        }
+        if (!matched) cal.add(Calendar.HOUR_OF_DAY, 1)
+        return cal.timeInMillis
     }
 
     private fun detectReminderProposal(text: String, lower: String): PendingAction? {

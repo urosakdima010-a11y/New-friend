@@ -9,6 +9,8 @@ import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
@@ -83,6 +85,7 @@ import com.example.ui.components.ConfirmActionDialog
 import com.example.ui.components.StatusPill
 import java.util.Locale
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun SettingsScreen(
     viewModel: MainViewModel,
@@ -92,6 +95,7 @@ fun SettingsScreen(
     val settings by viewModel.settings.collectAsStateWithLifecycle()
     val customTestStatus by viewModel.customTestStatus.collectAsStateWithLifecycle()
     val keyedTestStatus by viewModel.keyedTestStatus.collectAsStateWithLifecycle()
+    val ttsReady = viewModel.ttsState.collectAsStateWithLifecycle().value.isReady
     val isTestingCustom by viewModel.isTestingCustomProvider.collectAsStateWithLifecycle()
     val resourceSnapshot by viewModel.resourceSnapshot.collectAsStateWithLifecycle()
 
@@ -202,6 +206,34 @@ fun SettingsScreen(
                         checked = settings.autoSpeakReplies,
                         onCheckedChange = { viewModel.updateVoice(autoSpeak = it) }
                     )
+                    SettingsSwitchRow(
+                        title = "Непрерывный голосовой диалог",
+                        subtitle = "Микрофон в чате ведёт разговор: вы говорите, My AI отвечает вслух и снова слушает. Скажите «стоп», чтобы закончить",
+                        checked = settings.continuousVoiceDialog,
+                        onCheckedChange = { viewModel.updateVoice(continuousDialog = it) }
+                    )
+                    val voices = remember(settings.ttsLocaleTag, ttsReady) { viewModel.availableTtsVoices() }
+                    if (voices.isNotEmpty()) {
+                        Text("Голос", style = MaterialTheme.typography.labelMedium)
+                        FlowRow(
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            verticalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            FilterChip(
+                                selected = settings.ttsVoiceName.isBlank(),
+                                onClick = { viewModel.updateVoice(voiceName = "") },
+                                label = { Text("По умолчанию") }
+                            )
+                            voices.forEachIndexed { i, name ->
+                                FilterChip(
+                                    selected = settings.ttsVoiceName == name,
+                                    onClick = { viewModel.updateVoice(voiceName = name) },
+                                    label = { Text("Голос ${i + 1}") },
+                                    modifier = Modifier.testTag("tts_voice_$i")
+                                )
+                            }
+                        }
+                    }
                     Text(
                         "Скорость речи: ${String.format(Locale.US, "%.2f", settings.ttsRate)}×",
                         style = MaterialTheme.typography.labelMedium

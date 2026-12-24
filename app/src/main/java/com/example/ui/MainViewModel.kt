@@ -70,6 +70,7 @@ import kotlinx.coroutines.withContext
 private const val TAG = "MainViewModel"
 private const val RECENT_LOG_LIMIT = 8
 private const val JOURNAL_LOG_LIMIT = 200
+private val VOICE_STOP_WORDS = listOf("стоп", "хватит", "закончим", "конец диалога")
 
 @OptIn(ExperimentalCoroutinesApi::class)
 class MainViewModel(application: Application) : AndroidViewModel(application) {
@@ -208,6 +209,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private val _stagedAttachments = MutableStateFlow<List<ChatAttachment>>(emptyList())
     val stagedAttachments: StateFlow<List<ChatAttachment>> = _stagedAttachments.asStateFlow()
 
+    // Объявлено до init: его читают наблюдатели голосового диалога
+    private val _voiceDialogActive = MutableStateFlow(false)
+    val voiceDialogActive: StateFlow<Boolean> = _voiceDialogActive.asStateFlow()
+
     private val _isGenerating = MutableStateFlow(false)
     val isGenerating: StateFlow<Boolean> = _isGenerating.asStateFlow()
 
@@ -226,6 +231,24 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private var generationJob: Job? = null
 
     init {
+        viewModelScope.launch {
+            // Голосовой диалог: когда озвучка ответа закончилась, снова слушаем
+            var wasSpeaking = false
+            voiceManager.ttsState.collect { state ->
+                if (wasSpeaking && !state.isSpeaking && _voiceDialogActive.value && !_isGenerating.value) {
+                    listenForVoiceDialogTurn()
+                }
+                wasSpeaking = state.isSpeaking
+            }
+        }
+        viewModelScope.launch {
+            // Ошибка распознавания (тишина, нет сети) завершает голосовой диалог, чтобы он не крутился вхолостую
+            voiceManager.speechState.collect { state ->
+                if (_voiceDialogActive.value && !state.isListening && state.errorMessage != null) {
+                    _voiceDialogActive.value = false
+                }
+            }
+        }
         viewModelScope.launch {
             skillsManager.ensureDefaultSkillsSeeded()
             refreshAutomationSuggestions()
@@ -469,14 +492,18 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     }
                 }
 
-                if (finalReply.isNotBlank() && currentSettings.autoSpeakReplies) {
+                if (finalReply.isNotBlank() && (currentSettings.autoSpeakReplies || _voiceDialogActive.value)) {
                     voiceManager.speak(
                         text = finalReply,
                         messageId = assistantMsgId,
                         localeTag = currentSettings.ttsLocaleTag,
                         rate = currentSettings.ttsRate,
-                        pitch = currentSettings.ttsPitch
+                        pitch = currentSettings.ttsPitch,
+                        voiceName = currentSettings.ttsVoiceName
                     )
+                } else if (_voiceDialogActive.value) {
+                    // Ответ пустой или ошибка: слушаем дальше, чтобы диалог не обрывался
+                    listenForVoiceDialogTurn()
                 }
             } catch (e: CancellationException) {
                 throw e
@@ -545,6 +572,21 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                         sourceMessageId = message.id
                     )
                     _snackbarMessage.value = "Факт сохранён в долгосрочную память"
+                }
+                ActionKind.CREATE_NOTE -> {
+                    repo.addMemoryFact(
+                        content = action.payload,
+                        category = "notes",
+                        approved = true,
+                        sourceMessageId = message.id
+                    )
+                    _snackbarMessage.value = "Заметка сохранена в разделе «Память»"
+                }
+                ActionKind.CREATE_CALENDAR_EVENT -> {
+                    val start = action.triggerAtMillis ?: (System.currentTimeMillis() + 3_600_000L)
+                    val res = DeviceActions.insertCalendarEvent(app, action.payload.ifBlank { action.title }, start)
+                    _snackbarMessage.value = res.exceptionOrNull()?.localizedMessage
+                        ?: "Открываю календарь: проверьте и сохраните событие"
                 }
             }
             repo.updateMessagePendingAction(message.id, action.copy(status = "confirmed"))
@@ -675,7 +717,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             voiceManager.stopSpeaking()
         } else {
             val s = settings.value
-            voiceManager.speak(text, messageId, s.ttsLocaleTag, s.ttsRate, s.ttsPitch)
+            voiceManager.speak(text, messageId, s.ttsLocaleTag, s.ttsRate, s.ttsPitch, s.ttsVoiceName)
         }
     }
 
@@ -686,7 +728,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         } else {
             "Привет! Голосовой синтез My AI работает отлично."
         }
-        voiceManager.speak(sample, -1L, s.ttsLocaleTag, s.ttsRate, s.ttsPitch)
+        voiceManager.speak(sample, -1L, s.ttsLocaleTag, s.ttsRate, s.ttsPitch, s.ttsVoiceName)
     }
 
     fun stopSpeaking() = voiceManager.stopSpeaking()
@@ -814,9 +856,39 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         rate: Float? = null,
         pitch: Float? = null,
         ttsLocale: String? = null,
-        speechLocale: String? = null
+        speechLocale: String? = null,
+        voiceName: String? = null,
+        continuousDialog: Boolean? = null
     ) = viewModelScope.launch {
-        settingsRepo.updateVoiceSettings(autoSpeak, rate, pitch, ttsLocale, speechLocale)
+        settingsRepo.updateVoiceSettings(autoSpeak, rate, pitch, ttsLocale, speechLocale, voiceName, continuousDialog)
+    }
+
+    fun availableTtsVoices(): List<String> = voiceManager.availableVoices(settings.value.ttsLocaleTag)
+
+    // --- Голосовой диалог: слушать → ответить вслух → снова слушать ---
+    fun startVoiceDialog() {
+        _voiceDialogActive.value = true
+        listenForVoiceDialogTurn()
+    }
+
+    fun stopVoiceDialog() {
+        _voiceDialogActive.value = false
+        voiceManager.stopListening()
+        voiceManager.stopSpeaking()
+    }
+
+    private fun listenForVoiceDialogTurn() {
+        if (!_voiceDialogActive.value) return
+        voiceManager.startListening(settings.value.speechLocaleTag) { recognized ->
+            if (!_voiceDialogActive.value) return@startListening
+            if (VOICE_STOP_WORDS.any { recognized.trim().lowercase().startsWith(it) }) {
+                stopVoiceDialog()
+                _snackbarMessage.value = "Голосовой диалог завершён"
+                return@startListening
+            }
+            _composerText.value = recognized
+            sendMessage()
+        }
     }
 
     fun updatePrivacy(

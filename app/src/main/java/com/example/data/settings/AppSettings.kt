@@ -83,6 +83,10 @@ data class AppSettings(
     val ttsPitch: Float = 1.0f,
     val ttsLocaleTag: String = "ru-RU",
     val speechLocaleTag: String = "ru-RU",
+    /** Имя голоса Android TTS; пусто — голос по умолчанию для языка. */
+    val ttsVoiceName: String = "",
+    /** Непрерывный голосовой диалог: после ответа снова слушать. */
+    val continuousVoiceDialog: Boolean = false,
     val useMemoryInPrompts: Boolean = true,
     val suggestMemoryFacts: Boolean = true,
     val confirmSensitiveActions: Boolean = true,
@@ -119,6 +123,8 @@ class SettingsRepository(private val context: Context) {
         val TTS_PITCH = floatPreferencesKey("tts_pitch")
         val TTS_LOCALE = stringPreferencesKey("tts_locale")
         val SPEECH_LOCALE = stringPreferencesKey("speech_locale")
+        val TTS_VOICE = stringPreferencesKey("tts_voice")
+        val CONTINUOUS_VOICE = booleanPreferencesKey("continuous_voice")
         val USE_MEMORY = booleanPreferencesKey("use_memory")
         val SUGGEST_MEMORY = booleanPreferencesKey("suggest_memory")
         val CONFIRM_ACTIONS = booleanPreferencesKey("confirm_actions")
@@ -161,6 +167,8 @@ class SettingsRepository(private val context: Context) {
             ttsPitch = (prefs[Keys.TTS_PITCH] ?: 1.0f).coerceIn(0.7f, 1.3f),
             ttsLocaleTag = prefs[Keys.TTS_LOCALE]?.takeIf { it.isNotBlank() } ?: "ru-RU",
             speechLocaleTag = prefs[Keys.SPEECH_LOCALE]?.takeIf { it.isNotBlank() } ?: "ru-RU",
+            ttsVoiceName = prefs[Keys.TTS_VOICE].orEmpty(),
+            continuousVoiceDialog = prefs[Keys.CONTINUOUS_VOICE] ?: false,
             useMemoryInPrompts = prefs[Keys.USE_MEMORY] ?: true,
             suggestMemoryFacts = prefs[Keys.SUGGEST_MEMORY] ?: true,
             confirmSensitiveActions = prefs[Keys.CONFIRM_ACTIONS] ?: true,
@@ -307,9 +315,13 @@ class SettingsRepository(private val context: Context) {
         rate: Float? = null,
         pitch: Float? = null,
         ttsLocale: String? = null,
-        speechLocale: String? = null
+        speechLocale: String? = null,
+        voiceName: String? = null,
+        continuousDialog: Boolean? = null
     ) {
         context.myAiDataStore.edit { prefs ->
+            voiceName?.let { prefs[Keys.TTS_VOICE] = it }
+            continuousDialog?.let { prefs[Keys.CONTINUOUS_VOICE] = it }
             autoSpeak?.let { prefs[Keys.AUTO_SPEAK] = it }
             rate?.let { prefs[Keys.TTS_RATE] = it.coerceIn(0.6f, 1.6f) }
             pitch?.let { prefs[Keys.TTS_PITCH] = it.coerceIn(0.7f, 1.3f) }

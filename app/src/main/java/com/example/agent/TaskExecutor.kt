@@ -479,6 +479,18 @@ class TaskExecutor(
             if (r.isSuccess) StepExecutionResult(true, "Системный экран настроек открыт по подтверждению пользователя.")
             else StepExecutionResult(false, "", r.exceptionOrNull()?.localizedMessage ?: "Не удалось открыть настройки.")
         }
+        AgentTool.CREATE_CALENDAR_EVENT -> {
+            val parsed = IntentActionParser.detect(input)
+            val title = parsed?.payload?.takeIf { it.isNotBlank() } ?: input.take(60)
+            val start = parsed?.triggerAtMillis ?: (System.currentTimeMillis() + 3_600_000L)
+            val r = DeviceActions.insertCalendarEvent(context, title, start)
+            if (r.isSuccess) {
+                val fmt = SimpleDateFormat("dd.MM.yyyy HH:mm", Locale.getDefault())
+                StepExecutionResult(true, "Календарь открыт с событием «$title» на ${fmt.format(Date(start))}. Сохраните его в календаре.")
+            } else {
+                StepExecutionResult(false, "", r.exceptionOrNull()?.localizedMessage ?: "Не удалось открыть календарь.")
+            }
+        }
         AgentTool.FINANCIAL_OP, AgentTool.SEND_MESSAGE, AgentTool.DELETE_DATA, AgentTool.SECURITY_CHANGE -> {
             StepExecutionResult(
                 true,

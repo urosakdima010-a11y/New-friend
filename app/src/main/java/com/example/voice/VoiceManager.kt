@@ -109,7 +109,8 @@ class VoiceManager(private val context: Context) {
         messageId: Long? = null,
         localeTag: String = "ru-RU",
         rate: Float = 1.0f,
-        pitch: Float = 1.0f
+        pitch: Float = 1.0f,
+        voiceName: String = ""
     ) {
         val engine = tts
         if (engine == null || !_ttsState.value.isReady) {
@@ -124,6 +125,9 @@ class VoiceManager(private val context: Context) {
         if (langStatus == TextToSpeech.LANG_MISSING_DATA || langStatus == TextToSpeech.LANG_NOT_SUPPORTED) {
             engine.setLanguage(Locale.getDefault())
         }
+        if (voiceName.isNotBlank()) {
+            runCatching { engine.voices?.firstOrNull { it.name == voiceName } }.getOrNull()?.let { engine.voice = it }
+        }
         engine.setSpeechRate(rate.coerceIn(0.6f, 1.6f))
         engine.setPitch(pitch.coerceIn(0.7f, 1.3f))
 
@@ -134,6 +138,18 @@ class VoiceManager(private val context: Context) {
             errorMessage = null
         )
         engine.speak(cleanText, TextToSpeech.QUEUE_FLUSH, null, utteranceId)
+    }
+
+    /** Установленные голоса TTS для языка (например «ru»), без голосов, требующих сети. */
+    fun availableVoices(localeTag: String): List<String> {
+        val engine = tts ?: return emptyList()
+        val lang = Locale.forLanguageTag(localeTag).language
+        return runCatching {
+            engine.voices.orEmpty()
+                .filter { it.locale.language == lang && !it.isNetworkConnectionRequired }
+                .map { it.name }
+                .sorted()
+        }.getOrDefault(emptyList())
     }
 
     fun stopSpeaking() {

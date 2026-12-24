@@ -141,6 +141,11 @@ fun ChatScreen(
     val isOnline by viewModel.isOnline.collectAsStateWithLifecycle()
     val ttsState by viewModel.ttsState.collectAsStateWithLifecycle()
     val speechState by viewModel.speechState.collectAsStateWithLifecycle()
+    val voiceDialogActive by viewModel.voiceDialogActive.collectAsStateWithLifecycle()
+    // Непрерывный диалог включается в Настройках → Голос
+    val startVoice: () -> Unit = {
+        if (settings.continuousVoiceDialog) viewModel.startVoiceDialog() else viewModel.startSpeechInput()
+    }
 
     var showHistorySheet by remember { mutableStateOf(false) }
     var showAttachSheet by remember { mutableStateOf(false) }
@@ -164,7 +169,7 @@ fun ChatScreen(
         contract = ActivityResultContracts.RequestPermission()
     ) { granted ->
         if (granted) {
-            viewModel.startSpeechInput()
+            startVoice()
         } else {
             viewModel.showMessage("Для голосового ввода нужно разрешение на микрофон.")
         }
@@ -470,7 +475,9 @@ fun ChatScreen(
 
                     IconButton(
                         onClick = {
-                            if (speechState.isListening) {
+                            if (voiceDialogActive) {
+                                viewModel.stopVoiceDialog()
+                            } else if (speechState.isListening) {
                                 viewModel.stopSpeechInput()
                             } else {
                                 val hasPerm = ContextCompat.checkSelfPermission(
@@ -478,7 +485,7 @@ fun ChatScreen(
                                     Manifest.permission.RECORD_AUDIO
                                 ) == PackageManager.PERMISSION_GRANTED
                                 if (hasPerm) {
-                                    viewModel.startSpeechInput()
+                                    startVoice()
                                 } else {
                                     showMicRationale = true
                                 }
@@ -487,11 +494,11 @@ fun ChatScreen(
                         modifier = Modifier.testTag("voice_input_button")
                     ) {
                         Icon(
-                            imageVector = if (speechState.isListening) Icons.Filled.Stop else Icons.Filled.Mic,
+                            imageVector = if (speechState.isListening || voiceDialogActive) Icons.Filled.Stop else Icons.Filled.Mic,
                             contentDescription = if (speechState.isListening) {
                                 stringResource(R.string.cd_stop_listening)
                             } else stringResource(R.string.cd_voice_input),
-                            tint = if (speechState.isListening) MaterialTheme.colorScheme.error
+                            tint = if (speechState.isListening || voiceDialogActive) MaterialTheme.colorScheme.error
                             else MaterialTheme.colorScheme.secondary
                         )
                     }
@@ -1063,12 +1070,16 @@ private fun PendingActionCard(
         ActionKind.OPEN_SETTING -> Icons.Filled.Settings
         ActionKind.OPEN_APP -> Icons.AutoMirrored.Filled.OpenInNew
         ActionKind.PROPOSE_MEMORY -> Icons.Filled.Psychology
+        ActionKind.CREATE_NOTE -> Icons.Filled.Psychology
+        ActionKind.CREATE_CALENDAR_EVENT -> Icons.Filled.NotificationsActive
     }
     val accent = when (action.kind) {
         ActionKind.CREATE_REMINDER -> MaterialTheme.colorScheme.primary
         ActionKind.OPEN_SETTING -> MaterialTheme.colorScheme.tertiary
         ActionKind.OPEN_APP -> MaterialTheme.colorScheme.secondary
         ActionKind.PROPOSE_MEMORY -> MaterialTheme.colorScheme.secondary
+        ActionKind.CREATE_NOTE -> MaterialTheme.colorScheme.secondary
+        ActionKind.CREATE_CALENDAR_EVENT -> MaterialTheme.colorScheme.primary
     }
 
     Surface(

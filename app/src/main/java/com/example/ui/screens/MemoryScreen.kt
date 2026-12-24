@@ -84,6 +84,7 @@ private val memoryCategories = listOf(
     "projects" to "Проекты",
     "decisions" to "Решения",
     "docs" to "Документация",
+    "notes" to "Заметки",
     "other" to "Другое"
 )
 
