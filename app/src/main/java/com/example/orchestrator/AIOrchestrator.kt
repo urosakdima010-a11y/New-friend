@@ -110,6 +110,38 @@ class AIOrchestrator(
         else Result.success(output)
     }
 
+    /**
+     * Один запрос к модели вне многоагентной задачи (например, AI-архитектор Developer Studio).
+     * Идёт через тот же роутер моделей, резервные модели и учёт расходов.
+     */
+    suspend fun generateOnce(
+        role: AgentRole,
+        systemPrompt: String,
+        userPrompt: String,
+        complexity: TaskComplexity = TaskComplexity.MEDIUM
+    ): ModelExecutionOutcome {
+        val settings = settingsRepository.getSnapshot()
+        val snapshot = resourceManager.getTodaySnapshot(settings)
+        val isOnline = onlineOverride?.invoke() ?: NetworkMonitor.isOnline(context)
+        val (primaryProvider, primaryModel, fallbacks) = resourceManager.selectProviderAndFallbacks(
+            settings = settings,
+            complexity = complexity,
+            isOnline = isOnline,
+            snapshot = snapshot
+        )
+        return resourceManager.executeWithFallback(
+            taskId = null,
+            agentRole = role,
+            primaryProvider = primaryProvider,
+            primaryModel = primaryModel,
+            fallbackChain = fallbacks,
+            economyMode = settings.economyMode,
+            systemPrompt = systemPrompt,
+            userPrompt = userPrompt,
+            runner = llmRunnerOverride ?: defaultLlmRunner
+        )
+    }
+
     fun observeMessages(taskId: Long): Flow<List<AgentMessageEntity>> = messageDao.observeForTask(taskId)
     fun observeLatestVerification(taskId: Long): Flow<VerificationReportEntity?> =
         verificationDao.observeLatestForTask(taskId)

@@ -181,6 +181,144 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         .observeRecent(JOURNAL_LOG_LIMIT)
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
 
+    // ---------- Developer Studio ----------
+    val devProjects: StateFlow<List<com.example.data.local.DevProjectEntity>> = app.devStudioRepository
+        .observeProjects()
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
+
+    private val _studioProjectId = MutableStateFlow<Long?>(null)
+    val studioProjectId: StateFlow<Long?> = _studioProjectId.asStateFlow()
+
+    val studioFiles: StateFlow<List<com.example.data.local.DevFileEntity>> = _studioProjectId
+        .flatMapLatest { id -> if (id == null) flowOf(emptyList()) else app.devStudioRepository.observeFiles(id) }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
+
+    private val _studioArchitect = MutableStateFlow<StudioArchitectState>(StudioArchitectState.Idle)
+    val studioArchitect: StateFlow<StudioArchitectState> = _studioArchitect.asStateFlow()
+
+    private val _studioNotice = MutableStateFlow<String?>(null)
+    val studioNotice: StateFlow<String?> = _studioNotice.asStateFlow()
+
+    fun openStudioProject(id: Long?) {
+        _studioProjectId.value = id
+        _studioArchitect.value = StudioArchitectState.Idle
+    }
+
+    fun clearStudioNotice() { _studioNotice.value = null }
+
+    fun createStudioProject(name: String, template: com.example.studio.ProjectTemplate) = viewModelScope.launch {
+        val id = app.devStudioRepository.createProject(name, template)
+        _studioProjectId.value = id
+        logStudio("Создан проект «${name.ifBlank { template.title }}» (${template.title})")
+    }
+
+    fun deleteStudioProject(id: Long) = viewModelScope.launch {
+        val name = app.devStudioRepository.getProject(id)?.name.orEmpty()
+        app.devStudioRepository.deleteProject(id)
+        if (_studioProjectId.value == id) _studioProjectId.value = null
+        logStudio("Удалён проект «$name»")
+    }
+
+    fun saveStudioFile(path: String, content: String) = viewModelScope.launch {
+        val projectId = _studioProjectId.value ?: return@launch
+        app.devStudioRepository.saveFile(projectId, path, content)
+            .onSuccess { isNew -> _studioNotice.value = if (isNew) "Файл создан" else "Сохранено" }
+            .onFailure { _studioNotice.value = it.message }
+    }
+
+    fun deleteStudioFile(path: String) = viewModelScope.launch {
+        val projectId = _studioProjectId.value ?: return@launch
+        app.devStudioRepository.deleteFile(projectId, path)
+        _studioNotice.value = "Файл $path удалён"
+    }
+
+    /** AI-архитектор: предлагает файлы. Ничего не записывается до «Применить». */
+    fun runStudioArchitect(request: String, focusPath: String? = null) = viewModelScope.launch {
+        val projectId = _studioProjectId.value ?: return@launch
+        if (request.isBlank()) return@launch
+        val project = app.devStudioRepository.getProject(projectId) ?: return@launch
+        _studioArchitect.value = StudioArchitectState.Working
+        val files = app.devStudioRepository.getFiles(projectId)
+        val context = com.example.studio.ArchitectPrompts.projectContext(project.name, project.template, files)
+        val userPrompt = buildString {
+            append(context)
+            if (focusPath != null) append("
+Работа с файлом: $focusPath
+")
+            append("
+Задача: ").append(request.trim())
+        }
+        val outcome = app.aiOrchestrator.generateOnce(
+            role = com.example.orchestrator.AgentRole.CODING,
+            systemPrompt = com.example.studio.ArchitectPrompts.SYSTEM,
+            userPrompt = userPrompt,
+            complexity = com.example.orchestrator.TaskComplexity.COMPLEX
+        )
+        if (!outcome.success) {
+            _studioArchitect.value = StudioArchitectState.Failed(outcome.errorMessage ?: "Модель не ответила")
+            return@launch
+        }
+        if (outcome.providerName == com.example.data.settings.AiProviderType.OFFLINE_LOCAL.key) {
+            _studioArchitect.value = StudioArchitectState.Failed(
+                "Для AI-архитектора нужна облачная модель и интернет. Офлайн-режим код не пишет."
+            )
+            return@launch
+        }
+        val parsed = com.example.studio.ArchitectParser.parse(outcome.text)
+        if (parsed.files.isEmpty()) {
+            _studioArchitect.value = StudioArchitectState.Failed(
+                "Модель ответила без файлов в нужном формате. Её ответ: " + outcome.text.take(400)
+            )
+            return@launch
+        }
+        val existing = files.associateBy { it.path }
+        _studioArchitect.value = StudioArchitectState.Proposal(
+            summary = parsed.summary,
+            files = parsed.files.map { f ->
+                StudioProposedFile(f.path, f.content, existing[f.path]?.content)
+            },
+            rejectedPaths = parsed.rejectedPaths,
+            modelName = outcome.modelName
+        )
+        logStudio("AI-архитектор (${outcome.modelName}) предложил ${parsed.files.size} файл(ов) для «${project.name}»")
+    }
+
+    fun applyStudioProposal() = viewModelScope.launch {
+        val projectId = _studioProjectId.value ?: return@launch
+        val proposal = _studioArchitect.value as? StudioArchitectState.Proposal ?: return@launch
+        val result = app.devStudioRepository.applyFiles(
+            projectId,
+            proposal.files.map { com.example.studio.StudioFile(it.path, it.content) }
+        )
+        _studioArchitect.value = StudioArchitectState.Idle
+        _studioNotice.value = "Применено: новых ${result.created}, изменено ${result.updated}"
+        logStudio("Применены файлы архитектора: новых ${result.created}, изменено ${result.updated}")
+    }
+
+    fun dismissStudioProposal() { _studioArchitect.value = StudioArchitectState.Idle }
+
+    fun exportStudioProject(uri: Uri) = viewModelScope.launch {
+        val projectId = _studioProjectId.value ?: return@launch
+        val project = app.devStudioRepository.getProject(projectId) ?: return@launch
+        val files = app.devStudioRepository.getFiles(projectId)
+        val ok = runCatching {
+            kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                app.contentResolver.openOutputStream(uri)?.use {
+                    com.example.studio.ProjectZip.write(project.name, files, it)
+                } ?: error("Не удалось открыть файл")
+            }
+        }
+        _studioNotice.value = ok.fold(
+            onSuccess = { "Архив сохранён: ${files.size} файл(ов)" },
+            onFailure = { "Архив не сохранён: ${it.message}" }
+        )
+    }
+
+    // Журнал агентов привязан к задачам, поэтому действия студии пишутся в системный лог.
+    private fun logStudio(message: String) {
+        android.util.Log.i("DevStudio", message)
+    }
+
     private val _deviceSnapshot = MutableStateFlow(DeviceSnapshot())
     val deviceSnapshot: StateFlow<DeviceSnapshot> = _deviceSnapshot.asStateFlow()
 
@@ -1148,4 +1286,21 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     fun refreshAutomationSuggestions() = viewModelScope.launch {
         _automationSuggestions.value = memoryManager.detectRecurringTasks()
     }
+}
+
+data class StudioProposedFile(val path: String, val content: String, val previousContent: String?) {
+    val isNew: Boolean get() = previousContent == null
+    val isUnchanged: Boolean get() = previousContent == content
+}
+
+sealed interface StudioArchitectState {
+    data object Idle : StudioArchitectState
+    data object Working : StudioArchitectState
+    data class Proposal(
+        val summary: String,
+        val files: List<StudioProposedFile>,
+        val rejectedPaths: List<String>,
+        val modelName: String
+    ) : StudioArchitectState
+    data class Failed(val message: String) : StudioArchitectState
 }

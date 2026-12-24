@@ -20,9 +20,11 @@ import androidx.sqlite.db.SupportSQLiteDatabase
         LearningExperienceEntity::class,
         AgentMessageEntity::class,
         VerificationReportEntity::class,
-        ResourceUsageEntity::class
+        ResourceUsageEntity::class,
+        DevProjectEntity::class,
+        DevFileEntity::class
     ],
-    version = 4,
+    version = 5,
     exportSchema = false
 )
 abstract class MyAiDatabase : RoomDatabase() {
@@ -38,6 +40,7 @@ abstract class MyAiDatabase : RoomDatabase() {
     abstract fun agentMessageDao(): AgentMessageDao
     abstract fun verificationReportDao(): VerificationReportDao
     abstract fun resourceUsageDao(): ResourceUsageDao
+    abstract fun devStudioDao(): DevStudioDao
 
     companion object {
         val MIGRATION_1_2 = object : Migration(1, 2) {
@@ -215,6 +218,25 @@ abstract class MyAiDatabase : RoomDatabase() {
             }
         }
 
+        /** Этап 6: Developer Studio — проекты и их файлы. */
+        val MIGRATION_4_5 = object : Migration(4, 5) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    "CREATE TABLE IF NOT EXISTS `dev_projects` (`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, " +
+                        "`name` TEXT NOT NULL, `description` TEXT NOT NULL, `template` TEXT NOT NULL, " +
+                        "`createdAt` INTEGER NOT NULL, `updatedAt` INTEGER NOT NULL)"
+                )
+                db.execSQL(
+                    "CREATE TABLE IF NOT EXISTS `dev_files` (`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, " +
+                        "`projectId` INTEGER NOT NULL, `path` TEXT NOT NULL, `content` TEXT NOT NULL, " +
+                        "`updatedAt` INTEGER NOT NULL)"
+                )
+                db.execSQL(
+                    "CREATE UNIQUE INDEX IF NOT EXISTS `index_dev_files_projectId_path` ON `dev_files` (`projectId`, `path`)"
+                )
+            }
+        }
+
         @Volatile
         private var instance: MyAiDatabase? = null
 
@@ -225,7 +247,7 @@ abstract class MyAiDatabase : RoomDatabase() {
                     MyAiDatabase::class.java,
                     "my_ai_local.db"
                 )
-                    .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4)
+                    .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5)
                     .build()
                     .also { instance = it }
             }

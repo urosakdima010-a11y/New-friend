@@ -37,12 +37,15 @@ class MyAiApp : Application() {
         private set
     lateinit var aiOrchestrator: AIOrchestrator
         private set
+    lateinit var devStudioRepository: com.example.studio.DevStudioRepository
+        private set
 
     override fun onCreate() {
         super.onCreate()
         // Firebase App Check is intentionally initialized in MainActivity.onCreate()
         // so the launch Intent extra (FIREBASE_APPCHECK_DEBUG_TOKEN) is available.
         database = MyAiDatabase.getInstance(this)
+        devStudioRepository = com.example.studio.DevStudioRepository(database.devStudioDao())
         settingsRepository = SettingsRepository(this)
         assistantRepository = AssistantRepository(
             conversationDao = database.conversationDao(),
