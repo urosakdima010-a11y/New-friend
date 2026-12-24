@@ -3,6 +3,7 @@ package com.example
 import android.content.Context
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.performScrollTo
@@ -133,5 +134,38 @@ class ExampleRobolectricTest {
         composeTestRule.onNodeWithTag("cc_send_chat").performScrollTo().assertIsEnabled().performClick()
         composeTestRule.waitForIdle()
         composeTestRule.onNodeWithTag("chat_input_field").assertIsDisplayed()
+    }
+
+    @Test
+    fun commandCenter_opensNewModules() {
+        composeTestRule.waitForIdle()
+        listOf(
+            "cc_module_studio" to "dev_studio_screen",
+            "cc_module_automations" to "automations_screen",
+            "cc_module_security" to "security_screen",
+            "cc_module_journal" to "journal_screen"
+        ).forEach { (button, screen) ->
+            composeTestRule.onNodeWithTag(button).performScrollTo().performClick()
+            composeTestRule.waitForIdle()
+            composeTestRule.onNodeWithTag(screen).assertIsDisplayed()
+            composeTestRule.activityRule.scenario.onActivity { it.onBackPressedDispatcher.onBackPressed() }
+            composeTestRule.waitForIdle()
+            composeTestRule.onNodeWithTag("command_center_screen").assertIsDisplayed()
+        }
+    }
+
+    @Test
+    fun devStudio_createsProjectFromTemplate() {
+        composeTestRule.waitForIdle()
+        composeTestRule.onNodeWithTag("cc_module_studio").performScrollTo().performClick()
+        composeTestRule.waitForIdle()
+        composeTestRule.onNodeWithTag("studio_new_project").performClick()
+        composeTestRule.onNodeWithTag("studio_project_name").performTextInput("Тест")
+        composeTestRule.onNodeWithTag("studio_template_python_script").performClick()
+        composeTestRule.onNodeWithTag("studio_create_confirm").performClick()
+        composeTestRule.waitUntil(5_000) {
+            composeTestRule.onAllNodesWithTag("studio_row_main.py").fetchSemanticsNodes().isNotEmpty()
+        }
+        composeTestRule.onNodeWithTag("studio_row_main.py").performScrollTo().assertIsDisplayed()
     }
 }
